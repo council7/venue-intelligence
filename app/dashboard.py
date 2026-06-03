@@ -214,7 +214,7 @@ with tab_marketing:
                 )
 
             if output["status"] == "ok":
-                st.markdown(output["copy"])
+                st.session_state["marketing_copy"] = output["copy"]
             elif output["status"] == "no_api_key":
                 st.warning(output["message"])
                 st.markdown(
@@ -223,3 +223,7 @@ with tab_marketing:
                 )
             else:
                 st.error(output["message"])
+
+        if st.session_state.get("marketing_copy"):
+            st.markdown(st.session_state["marketing_copy"])
+            st.code(st.session_state["marketing_copy"], language=None)
