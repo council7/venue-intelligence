@@ -1,0 +1,198 @@
+"""
+app/dashboard.py
+----------------
+Business owner dashboard for the Venue Intelligence app.
+
+RUN WITH:
+    streamlit run app/dashboard.py
+"""
+
+import json
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+# Make project-root imports work regardless of which directory Streamlit runs from.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+import streamlit as st
+
+from agents.event_intelligence_agent import EventIntelligenceAgent
+from agents.customer_flow_agent import CustomerFlowAgent
+from agents.marketing_agent import MarketingAgent
+from database.db import insert_event
+
+
+# ---------------------------------------------------------------------------
+# Load Streamlit secrets into env vars (only matters when deployed).
+# db.py reads env vars so it stays clean of any Streamlit imports.
+# ---------------------------------------------------------------------------
+def _load_secrets_to_env() -> None:
+    try:
+        if "spreadsheet_id" in st.secrets:
+            os.environ.setdefault("SPREADSHEET_ID", st.secrets["spreadsheet_id"])
+        if "gcp_service_account" in st.secrets:
+            os.environ.setdefault(
+                "GOOGLE_SERVICE_ACCOUNT_JSON",
+                json.dumps(dict(st.secrets["gcp_service_account"])),
+            )
+    except Exception:
+        pass
+
+
+_load_secrets_to_env()
+
+# ---------------------------------------------------------------------------
+# Page config
+# ---------------------------------------------------------------------------
+st.set_page_config(page_title="Venue Intelligence", page_icon="🍸", layout="wide")
+st.title("🍸 AI Venue Intelligence")
+
+_data_source = "Google Sheets" if os.environ.get("SPREADSHEET_ID") else "local database"
+st.caption(f"Data source: {_data_source}")
+
+# ---------------------------------------------------------------------------
+# Cached agent run — ttl=300 auto-refreshes every 5 minutes.
+# Call run_event_agent.clear() after a form submit to force an immediate refresh.
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=300)
+def run_event_agent() -> dict:
+    return EventIntelligenceAgent().run(write_report=True)
+
+
+# ---------------------------------------------------------------------------
+# Tabs
+# ---------------------------------------------------------------------------
+tab_events, tab_log, tab_flow, tab_marketing = st.tabs(
+    ["📊 Event Intelligence", "📝 Log Event", "🚶 Customer Flow", "📣 Marketing"]
+)
+
+# ── Event Intelligence ──────────────────────────────────────────────────────
+with tab_events:
+    results = run_event_agent()
+    metrics = results["metrics"]
+
+    if metrics.empty:
+        st.info("No events logged yet. Use the **Log Event** tab to add your first event.")
+    else:
+        summary = results["summary"]
+
+        st.subheader("At a glance")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Events analyzed", summary["event_count"])
+        c2.metric("Total attendance", f"{summary['total_attendance']:,}")
+        c3.metric("Total sales", f"${summary['total_sales']:,.0f}")
+        c4.metric("Avg spend / guest", f"${summary['avg_spend_per_guest']:.2f}")
+
+        c5, c6 = st.columns(2)
+        c5.success(
+            f"**Best:** {summary['best_event_name']} "
+            f"(${summary['best_event_sales']:,.0f})"
+        )
+        c6.warning(
+            f"**Weakest:** {summary['weakest_event_name']} "
+            f"(${summary['weakest_event_sales']:,.0f})"
+        )
+
+        st.subheader("Recommendations")
+        for rec in results["recommendations"]:
+            st.markdown(f"- {rec}")
+
+        st.subheader("Per-event metrics")
+        st.dataframe(metrics, use_container_width=True, hide_index=True)
+
+        st.subheader("Total sales by event")
+        st.bar_chart(metrics.set_index("event_name")["total_sales"])
+
+        st.subheader("Average spend per guest by event")
+        st.bar_chart(metrics.set_index("event_name")["avg_spend_per_guest"])
+
+        if results.get("report_path"):
+            st.caption(f"Report saved to: {results['report_path']}")
+
+# ── Log Event ───────────────────────────────────────────────────────────────
+with tab_log:
+    st.subheader("Log a new event")
+    st.markdown("Fill this in after each event night. All fields are required.")
+
+    EVENT_TYPES = {
+        "DJ Night": "dj",
+        "Live Music": "live_music",
+        "Trivia Night": "trivia",
+        "Comedy Night": "comedy",
+        "Wine / Spirits Tasting": "tasting",
+        "Open Mic": "open_mic",
+        "Other": "other",
+    }
+
+    with st.form("log_event_form", clear_on_submit=True):
+        col1, col2 = st.columns(2)
+
+        with col1:
+            event_name = st.text_input("Event name *", placeholder="e.g. Friday Jazz Night")
+            event_type_label = st.selectbox("Event type *", list(EVENT_TYPES.keys()))
+            event_date = st.date_input("Date *", value=date.today())
+            capacity = st.number_input("Venue capacity", min_value=1, value=100)
+
+        with col2:
+            ticket_price = st.number_input("Ticket price ($)", min_value=0.0, value=0.0, step=1.0)
+            promo_spend = st.number_input("Promo / marketing spend ($)", min_value=0.0, value=0.0, step=5.0)
+            bar_sales = st.number_input("Bar sales ($) *", min_value=0.0, value=0.0, step=10.0)
+            food_sales = st.number_input("Food sales ($)", min_value=0.0, value=0.0, step=10.0)
+
+        col3, col4 = st.columns(2)
+        with col3:
+            attendance = st.number_input(
+                "Attendance (people who came) *", min_value=0, value=0, step=1
+            )
+        with col4:
+            peak_occupancy = st.number_input(
+                "Peak occupancy (most people at one time) *",
+                min_value=0, value=0, step=1,
+                help="The highest number of people in the venue at the same time during the event."
+            )
+
+        submitted = st.form_submit_button("Save event", type="primary")
+
+    if submitted:
+        errors = []
+        if not event_name.strip():
+            errors.append("Event name is required.")
+        if attendance == 0:
+            errors.append("Attendance must be greater than 0.")
+        if bar_sales == 0 and food_sales == 0:
+            errors.append("Enter at least bar sales or food sales.")
+
+        if errors:
+            for err in errors:
+                st.error(err)
+        else:
+            insert_event({
+                "event_name": event_name.strip(),
+                "event_type": EVENT_TYPES[event_type_label],
+                "date": event_date.isoformat(),
+                "day_of_week": event_date.strftime("%A"),
+                "capacity": capacity,
+                "ticket_price": ticket_price,
+                "promo_spend": promo_spend,
+                "bar_sales": bar_sales,
+                "food_sales": food_sales,
+                "attendance": attendance,
+                "peak_occupancy": peak_occupancy,
+            })
+            # Clear the cached agent result so Event Intelligence tab shows new data.
+            run_event_agent.clear()
+            st.success(f"'{event_name}' saved! Switch to the Event Intelligence tab to see updated insights.")
+
+# ── Customer Flow (placeholder) ─────────────────────────────────────────────
+with tab_flow:
+    st.subheader("Customer Flow Agent")
+    st.info(CustomerFlowAgent().run()["message"])
+
+# ── Marketing (placeholder) ─────────────────────────────────────────────────
+with tab_marketing:
+    st.subheader("Marketing Intelligence Agent")
+    st.info(MarketingAgent().generate_promotions()["message"])

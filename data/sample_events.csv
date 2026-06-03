@@ -1,0 +1,9 @@
+event_id,date,event_name,event_type,day_of_week,capacity,ticket_price,promo_spend
+E001,2026-05-01,Friday Live Jazz,live_music,Friday,100,10,150
+E002,2026-05-03,Sunday Chill Acoustic,live_music,Sunday,100,5,50
+E003,2026-05-08,Trivia Night,trivia,Friday,100,0,80
+E004,2026-05-10,Saturday DJ Night,dj,Saturday,100,15,300
+E005,2026-05-15,Open Mic,open_mic,Friday,100,0,40
+E006,2026-05-17,Saturday DJ Night,dj,Saturday,100,15,250
+E007,2026-05-22,Comedy Night,comedy,Friday,100,12,120
+E008,2026-05-24,Wine Tasting,tasting,Sunday,100,25,100

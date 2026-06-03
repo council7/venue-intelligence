@@ -1,0 +1,12 @@
+# Core data handling
+pandas>=2.0
+
+# Dashboard UI
+streamlit>=1.30
+
+# Lets pandas render Markdown tables in the report (df.to_markdown)
+tabulate>=0.9
+
+# Google Sheets integration
+gspread>=6.0
+google-auth>=2.0
