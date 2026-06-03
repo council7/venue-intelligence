@@ -39,6 +39,8 @@ def _load_secrets_to_env() -> None:
                 "GOOGLE_SERVICE_ACCOUNT_JSON",
                 json.dumps(dict(st.secrets["gcp_service_account"])),
             )
+        if "anthropic_api_key" in st.secrets:
+            os.environ.setdefault("ANTHROPIC_API_KEY", st.secrets["anthropic_api_key"])
     except Exception:
         pass
 
@@ -192,7 +194,32 @@ with tab_flow:
     st.subheader("Customer Flow Agent")
     st.info(CustomerFlowAgent().run()["message"])
 
-# ── Marketing (placeholder) ─────────────────────────────────────────────────
+# ── Marketing ────────────────────────────────────────────────────────────────
 with tab_marketing:
     st.subheader("Marketing Intelligence Agent")
-    st.info(MarketingAgent().generate_promotions()["message"])
+    st.caption("Turns your event analytics into ready-to-post Instagram copy.")
+
+    marketing_results = run_event_agent()
+    marketing_summary = marketing_results.get("summary")
+    marketing_recs = marketing_results.get("recommendations", [])
+
+    if not marketing_summary:
+        st.info("No event data yet. Log an event first, then come back here.")
+    else:
+        if st.button("✨ Generate social copy", type="primary"):
+            with st.spinner("Claude is drafting your posts…"):
+                output = MarketingAgent().generate_promotions(
+                    event_summary=marketing_summary,
+                    recommendations=marketing_recs,
+                )
+
+            if output["status"] == "ok":
+                st.markdown(output["copy"])
+            elif output["status"] == "no_api_key":
+                st.warning(output["message"])
+                st.markdown(
+                    "**To enable:** add `anthropic_api_key = \"sk-ant-...\"` "
+                    "to `.streamlit/secrets.toml` and restart the app."
+                )
+            else:
+                st.error(output["message"])
