@@ -77,18 +77,22 @@ class EventIntelligenceAgent:
         """Build the per-event metrics table the rest of the app uses."""
         df = self.merge_data()
 
+        # Coerce all numeric columns — psycopg2 can return mixed Python types
+        # that pandas treats as object dtype, breaking arithmetic and round().
+        for col in ["bar_sales", "food_sales", "attendance", "peak_occupancy", "capacity", "promo_spend"]:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
+
         # Total sales = bar + food.
         df["total_sales"] = df["bar_sales"] + df["food_sales"]
 
         # Average spend per guest. Guard against divide-by-zero if an event
         # somehow recorded zero attendance.
-        df["avg_spend_per_guest"] = (
-            df["total_sales"] / df["attendance"].replace(0, pd.NA)
-        ).astype(float).round(2)
+        attendance = df["attendance"].replace(0, float("nan"))
+        df["avg_spend_per_guest"] = (df["total_sales"] / attendance).round(2)
 
         # How full did we get, as a % of capacity? Useful for the owner.
         df["occupancy_pct"] = (
-            (df["peak_occupancy"].astype(float) / df["capacity"].astype(float)) * 100
+            (df["peak_occupancy"] / df["capacity"]) * 100
         ).round(0)
 
         # Keep a clean, ordered set of columns for display.
