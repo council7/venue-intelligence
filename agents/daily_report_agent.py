@@ -132,6 +132,14 @@ Be direct and concrete. Maximum 2 sentences."""
     # Step 3: Format and save the report
     # ------------------------------------------------------------------ #
     def format_report(self, metrics: dict, recommendation: str) -> str:
+        transactions = metrics["transactions"] if metrics["transactions"] is not None else "— (awaiting POS)"
+        conversion = f"{metrics['conversion_rate']:.1%}" if metrics["conversion_rate"] is not None else "— (awaiting POS)"
+        queue = (
+            f"{metrics['longest_queue_minutes']} min at {metrics['longest_queue_time']}"
+            if metrics["longest_queue_minutes"]
+            else "— (awaiting headcount)"
+        )
+
         lines = [
             f"# Daily Report — {metrics['date']}",
             "",
@@ -139,12 +147,12 @@ Be direct and concrete. Maximum 2 sentences."""
             "",
             f"**Visitors:** {metrics['total_visitors']}",
             f"**Revenue:** ${metrics['total_revenue']:,.2f}",
-            f"**Transactions:** {metrics['transactions'] if metrics['transactions'] is not None else '— (awaiting POS)'}",
-            f"**Conversion Rate:** {f\"{metrics['conversion_rate']:.1%}\" if metrics['conversion_rate'] is not None else '— (awaiting POS)'}",
+            f"**Transactions:** {transactions}",
+            f"**Conversion Rate:** {conversion}",
             "",
             f"**Top Event:** {metrics['top_event'] or '—'}",
             f"**Peak Occupancy:** {metrics['peak_occupancy_time'] or '— (awaiting headcount)'}",
-            f"**Longest Queue:** {f\"{metrics['longest_queue_minutes']} min at {metrics['longest_queue_time']}\" if metrics['longest_queue_minutes'] else '— (awaiting headcount)'}",
+            f"**Longest Queue:** {queue}",
             "",
             "## Recommendation",
             "",
