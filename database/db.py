@@ -288,3 +288,83 @@ def load_traffic() -> pd.DataFrame:
         "SELECT event_id, date, 0 AS hour, attendance AS entries, "
         "peak_occupancy AS occupancy FROM events ORDER BY date"
     )
+
+
+# ---------------------------------------------------------------------------
+# Hourly headcount
+# ---------------------------------------------------------------------------
+
+def insert_headcount(event_id: str, recorded_at: str, visitor_count: int, queue_length: int = 0) -> None:
+    if _use_postgres():
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO hourly_headcount (event_id, recorded_at, visitor_count, queue_length) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (event_id, recorded_at, visitor_count, queue_length),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def load_headcount(date: str) -> pd.DataFrame:
+    if _use_postgres():
+        return _query(
+            f"SELECT event_id, recorded_at, visitor_count, queue_length "
+            f"FROM hourly_headcount "
+            f"WHERE DATE(recorded_at) = '{date}' "
+            f"ORDER BY recorded_at"
+        )
+    return pd.DataFrame(columns=["event_id", "recorded_at", "visitor_count", "queue_length"])
+
+
+# ---------------------------------------------------------------------------
+# Daily reports
+# ---------------------------------------------------------------------------
+
+def save_daily_report(report_date: str, metrics: dict, report_text: str) -> None:
+    import json
+    if _use_postgres():
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO daily_reports (report_date, metrics, report_text) "
+                    "VALUES (%s, %s, %s) "
+                    "ON CONFLICT (report_date) DO UPDATE "
+                    "SET metrics = EXCLUDED.metrics, report_text = EXCLUDED.report_text, "
+                    "generated_at = now()",
+                    (report_date, json.dumps(metrics), report_text),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def load_daily_reports(limit: int = 30) -> pd.DataFrame:
+    if _use_postgres():
+        return _query(
+            f"SELECT report_date, metrics, report_text, generated_at "
+            f"FROM daily_reports ORDER BY report_date DESC LIMIT {limit}"
+        )
+    return pd.DataFrame(columns=["report_date", "metrics", "report_text", "generated_at"])
+
+
+def load_latest_daily_report() -> dict | None:
+    if _use_postgres():
+        df = _query(
+            "SELECT report_date, metrics, report_text, generated_at "
+            "FROM daily_reports ORDER BY report_date DESC LIMIT 1"
+        )
+        if df.empty:
+            return None
+        row = df.iloc[0]
+        return {
+            "report_date": row["report_date"],
+            "metrics": row["metrics"],
+            "report_text": row["report_text"],
+            "generated_at": row["generated_at"],
+        }
+    return None

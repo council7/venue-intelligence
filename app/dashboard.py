@@ -23,7 +23,8 @@ import streamlit as st
 from agents.event_intelligence_agent import EventIntelligenceAgent
 from agents.customer_flow_agent import CustomerFlowAgent
 from agents.marketing_agent import MarketingAgent
-from database.db import insert_event
+from agents.daily_report_agent import DailyReportAgent
+from database.db import insert_event, load_daily_reports, load_latest_daily_report
 
 
 # ---------------------------------------------------------------------------
@@ -75,8 +76,8 @@ def run_event_agent() -> dict:
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
-tab_events, tab_log, tab_flow, tab_marketing = st.tabs(
-    ["📊 Event Intelligence", "📝 Log Event", "🚶 Customer Flow", "📣 Marketing"]
+tab_events, tab_log, tab_flow, tab_marketing, tab_report = st.tabs(
+    ["📊 Event Intelligence", "📝 Log Event", "🚶 Customer Flow", "📣 Marketing", "📋 Daily Report"]
 )
 
 # ── Event Intelligence ──────────────────────────────────────────────────────
@@ -234,3 +235,44 @@ with tab_marketing:
         if st.session_state.get("marketing_copy"):
             st.markdown(st.session_state["marketing_copy"])
             st.code(st.session_state["marketing_copy"], language=None)
+
+# ── Daily Report ─────────────────────────────────────────────────────────────
+with tab_report:
+    st.subheader("Daily Business Report")
+    st.caption("Auto-generated each morning. Summarizes the previous day's performance.")
+
+    col_run, col_spacer = st.columns([1, 3])
+    with col_run:
+        if st.button("▶ Run report now", type="primary"):
+            with st.spinner("Generating report…"):
+                try:
+                    result = DailyReportAgent().run()
+                    st.session_state["daily_report_text"] = result["report_text"]
+                    st.success("Report generated.")
+                except Exception as e:
+                    st.error(f"Failed to generate report: {e}")
+
+    latest = load_latest_daily_report()
+    report_text = st.session_state.get("daily_report_text") or (latest["report_text"] if latest else None)
+
+    if report_text:
+        st.markdown(report_text)
+        if latest:
+            st.caption(f"Generated: {latest['generated_at']}")
+    else:
+        st.info("No report yet. Click **Run report now** to generate one, or wait for the nightly scheduled run.")
+
+    st.divider()
+    st.subheader("Report history")
+    history = load_daily_reports(limit=30)
+    if not history.empty:
+        selected_date = st.selectbox(
+            "View a past report",
+            options=history["report_date"].tolist(),
+            format_func=str,
+        )
+        if selected_date:
+            row = history[history["report_date"] == selected_date].iloc[0]
+            st.markdown(row["report_text"])
+    else:
+        st.caption("No historical reports yet.")
