@@ -10,6 +10,9 @@ tabulate>=0.9
 # Claude API (Marketing Agent)
 anthropic>=0.40
 
+# Postgres / Supabase (production database on Streamlit Cloud)
+psycopg2-binary>=2.9
+
 # Google Sheets integration
 gspread>=6.0
 google-auth>=2.0

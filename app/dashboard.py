@@ -41,11 +41,18 @@ def _load_secrets_to_env() -> None:
             )
         if "anthropic_api_key" in st.secrets:
             os.environ.setdefault("ANTHROPIC_API_KEY", st.secrets["anthropic_api_key"])
+        if "database_url" in st.secrets:
+            os.environ.setdefault("DATABASE_URL", st.secrets["database_url"])
     except Exception:
         pass
 
 
 _load_secrets_to_env()
+
+import logging
+logging.basicConfig(level=logging.INFO)
+_db_backend = "Postgres" if os.environ.get("DATABASE_URL") else "SQLite"
+logging.info(f"[venue-intelligence] Database backend: {_db_backend}")
 
 # ---------------------------------------------------------------------------
 # Page config

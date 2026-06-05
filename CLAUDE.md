@@ -6,8 +6,8 @@ An AI-powered analytics dashboard for a small bar/lounge (~100-person capacity).
 The owner logs events after each night. The system analyzes sales, attendance, and
 occupancy data to surface insights and recommendations.
 
-Built with Python + Streamlit. No live cameras, POS systems, or social APIs are
-connected yet — all data comes from a local SQLite database.
+Built with Python + Streamlit. Deployed on Streamlit Cloud with Supabase (Postgres)
+as the production database. Local dev uses SQLite.
 
 ---
 
@@ -18,22 +18,20 @@ connected yet — all data comes from a local SQLite database.
   Reads event/sales/traffic data, computes metrics, generates plain-English
   recommendations, writes a Markdown report to `reports/`.
 - **SQLite database** (`data/venue.db`) — auto-created and seeded from sample CSVs
-  on first launch. Persists all event data across sessions.
+  on first launch. Used for local dev only.
+- **Supabase / Postgres** (`database/db.py`) — production database on Streamlit Cloud.
+  Activates when `DATABASE_URL` env var is set. Auto-creates table and seeds on first run.
 - **Log Event form** (`app/dashboard.py`) — Streamlit form for logging a new event
-  (name, type, date, sales, attendance). Saves to SQLite, clears analytics cache,
+  (name, type, date, sales, attendance). Saves to DB, clears analytics cache,
   updates insights immediately.
 - **Streamlit dashboard** (`app/dashboard.py`) — 4 tabs: Event Intelligence (live),
-  Log Event (live), Customer Flow (placeholder), Marketing (placeholder).
-- **Google Sheets integration** (`database/db.py`) — code is written but NOT
-  configured. Activates when `SPREADSHEET_ID` env var is set. On hold for now.
+  Log Event (live), Customer Flow (placeholder), Marketing (live).
+- **Marketing Agent** (`agents/marketing_agent.py`) — uses Claude API to generate
+  Instagram/social copy from Event Intelligence insights.
+- **Deployed to Streamlit Cloud** — live at share.streamlit.io.
 
-### Not Started Yet (build in this order)
-1. **Marketing Agent with Claude API** — takes Event agent's insights, calls
-   Claude to generate Instagram/social copy for upcoming events. Stub is at
-   `agents/marketing_agent.py`.
-2. **Deploy to Streamlit Cloud** — push to GitHub, connect at share.streamlit.io,
-   paste secrets. Owner gets a permanent URL.
-3. **Customer Flow Agent** — future; needs camera or manual headcount feed.
+### Not Started Yet
+1. **Customer Flow Agent** — future; needs camera or manual headcount feed.
 
 ---
 
@@ -41,9 +39,9 @@ connected yet — all data comes from a local SQLite database.
 
 - **Language:** Python 3.10+
 - **Dashboard:** Streamlit
-- **Database:** SQLite via `database/db.py` (the data-access seam — swap here for new sources)
+- **Database:** Supabase/Postgres (prod) or SQLite (local) via `database/db.py`
 - **Data:** pandas DataFrames throughout
-- **AI (planned):** Anthropic Claude API for Marketing Agent
+- **AI:** Anthropic Claude API (Marketing Agent)
 
 ---
 

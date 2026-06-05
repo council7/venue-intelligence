@@ -4,10 +4,9 @@ database/db.py
 Data-access layer for the Venue Intelligence app.
 
 DATA SOURCE PRIORITY:
-  1. SQLite  (data/venue.db)  — used for all local runs.
-             Auto-created on first launch and seeded from the sample CSVs.
-  2. Google Sheets             — used when SPREADSHEET_ID env var is set.
-  3. CSV files                 — never used at runtime; only for seeding SQLite.
+  1. Postgres / Supabase — used when DATABASE_URL env var is set (Streamlit Cloud).
+  2. SQLite (data/venue.db)  — used for all local runs. Auto-created and seeded
+     from sample CSVs on first launch.
 
 PUBLIC API (what the agents call):
   load_events()   → DataFrame
@@ -16,7 +15,6 @@ PUBLIC API (what the agents call):
   insert_event()  → None  (called by the dashboard form)
 """
 
-import json
 import os
 import sqlite3
 from pathlib import Path
@@ -29,12 +27,31 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 DB_PATH = DATA_DIR / "venue.db"
-REPORTS_DIR = PROJECT_ROOT / "reports"
 
 # ---------------------------------------------------------------------------
-# SQLite schema
+# Backend detection
 # ---------------------------------------------------------------------------
-_CREATE_EVENTS_TABLE = """
+
+def _use_postgres() -> bool:
+    return bool(os.environ.get("DATABASE_URL"))
+
+
+def _pg_conn():
+    import psycopg2
+    return psycopg2.connect(os.environ["DATABASE_URL"])
+
+
+# ---------------------------------------------------------------------------
+# Schema
+# ---------------------------------------------------------------------------
+
+_EVENTS_COLS = (
+    "event_id, date, event_name, event_type, day_of_week, "
+    "capacity, ticket_price, promo_spend, bar_sales, food_sales, "
+    "attendance, peak_occupancy"
+)
+
+_CREATE_SQLITE = """
 CREATE TABLE IF NOT EXISTS events (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id       TEXT    UNIQUE NOT NULL,
@@ -52,178 +69,221 @@ CREATE TABLE IF NOT EXISTS events (
 )
 """
 
+_CREATE_PG = """
+CREATE TABLE IF NOT EXISTS events (
+    id             SERIAL PRIMARY KEY,
+    event_id       TEXT    UNIQUE NOT NULL,
+    date           TEXT    NOT NULL,
+    event_name     TEXT    NOT NULL,
+    event_type     TEXT    NOT NULL,
+    day_of_week    TEXT    NOT NULL,
+    capacity       INTEGER NOT NULL DEFAULT 100,
+    ticket_price   REAL    NOT NULL DEFAULT 0,
+    promo_spend    REAL    NOT NULL DEFAULT 0,
+    bar_sales      REAL    NOT NULL DEFAULT 0,
+    food_sales     REAL    NOT NULL DEFAULT 0,
+    attendance     INTEGER NOT NULL DEFAULT 0,
+    peak_occupancy INTEGER NOT NULL DEFAULT 0
+)
+"""
 
-def _init_db() -> None:
-    """Create the DB + table if they don't exist, then seed from CSVs if empty."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        conn.execute(_CREATE_EVENTS_TABLE)
-        conn.commit()
-        row_count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        if row_count == 0:
-            _seed_from_csvs(conn)
-    finally:
-        conn.close()
+# ---------------------------------------------------------------------------
+# Seed data (shared between both backends)
+# ---------------------------------------------------------------------------
 
+def _load_seed_rows() -> list[tuple]:
+    """Merge sample CSVs into a list of row tuples matching _EVENTS_COLS order."""
+    events = pd.read_csv(DATA_DIR / "sample_events.csv")
+    sales = pd.read_csv(DATA_DIR / "sample_sales.csv")
+    traffic = pd.read_csv(DATA_DIR / "sample_traffic.csv")
 
-def _seed_from_csvs(conn: sqlite3.Connection) -> None:
-    """
-    Merge the three sample CSVs and insert as the initial dataset.
-    This runs exactly once — when venue.db is first created.
-    If the CSV files are missing, the DB starts empty (that's fine).
-    """
-    try:
-        events = pd.read_csv(DATA_DIR / "sample_events.csv")
-        sales = pd.read_csv(DATA_DIR / "sample_sales.csv")
-        traffic = pd.read_csv(DATA_DIR / "sample_traffic.csv")
-    except FileNotFoundError:
-        return
-
-    # Collapse hourly traffic to one row per event.
     traffic_summary = (
         traffic.groupby(["event_id", "date"])
         .agg(attendance=("entries", "sum"), peak_occupancy=("occupancy", "max"))
         .reset_index()
     )
-
     merged = events.merge(sales, on=["event_id", "date"], how="left")
     merged = merged.merge(traffic_summary, on=["event_id", "date"], how="left")
     merged = merged.fillna(0)
 
-    for _, row in merged.iterrows():
-        conn.execute(
-            """INSERT OR IGNORE INTO events
-               (event_id, date, event_name, event_type, day_of_week,
-                capacity, ticket_price, promo_spend,
-                bar_sales, food_sales, attendance, peak_occupancy)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                row["event_id"], row["date"], row["event_name"], row["event_type"],
-                row["day_of_week"], int(row["capacity"]), float(row["ticket_price"]),
-                float(row["promo_spend"]), float(row["bar_sales"]),
-                float(row["food_sales"]), int(row["attendance"]),
-                int(row["peak_occupancy"]),
-            ),
+    return [
+        (
+            row["event_id"], row["date"], row["event_name"], row["event_type"],
+            row["day_of_week"], int(row["capacity"]), float(row["ticket_price"]),
+            float(row["promo_spend"]), float(row["bar_sales"]),
+            float(row["food_sales"]), int(row["attendance"]),
+            int(row["peak_occupancy"]),
         )
-    conn.commit()
-
-
-def _next_event_id(conn: sqlite3.Connection) -> str:
-    """Auto-increment event IDs as E001, E002, …"""
-    count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-    return f"E{count + 1:03d}"
+        for _, row in merged.iterrows()
+    ]
 
 
 # ---------------------------------------------------------------------------
-# Public write function (called by the dashboard form)
+# SQLite init + seed
 # ---------------------------------------------------------------------------
-def insert_event(data: dict) -> None:
-    """
-    Persist a new event submitted via the Log Event form.
 
-    Required keys in `data`:
-        event_name, event_type, date, day_of_week, capacity,
-        ticket_price, promo_spend, bar_sales, food_sales,
-        attendance, peak_occupancy
-    """
-    _init_db()
+def _init_sqlite() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     try:
-        event_id = _next_event_id(conn)
-        conn.execute(
-            """INSERT INTO events
-               (event_id, date, event_name, event_type, day_of_week,
-                capacity, ticket_price, promo_spend,
-                bar_sales, food_sales, attendance, peak_occupancy)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                event_id,
-                data["date"],
-                data["event_name"],
-                data["event_type"],
-                data["day_of_week"],
-                int(data["capacity"]),
-                float(data["ticket_price"]),
-                float(data["promo_spend"]),
-                float(data["bar_sales"]),
-                float(data["food_sales"]),
-                int(data["attendance"]),
-                int(data["peak_occupancy"]),
-            ),
-        )
+        conn.execute(_CREATE_SQLITE)
         conn.commit()
+        if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
+            _seed_sqlite(conn)
     finally:
         conn.close()
 
 
-# ---------------------------------------------------------------------------
-# Google Sheets auth (future — used when SPREADSHEET_ID env var is set)
-# ---------------------------------------------------------------------------
-def _sheets_client():
-    creds_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
-    if not creds_json:
-        raise EnvironmentError(
-            "GOOGLE_SERVICE_ACCOUNT_JSON is not set. "
-            "See .streamlit/secrets.toml.example for setup instructions."
+def _seed_sqlite(conn: sqlite3.Connection) -> None:
+    try:
+        rows = _load_seed_rows()
+    except FileNotFoundError:
+        return
+    for row in rows:
+        conn.execute(
+            f"INSERT OR IGNORE INTO events ({_EVENTS_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            row,
         )
-    import gspread
-    from google.oauth2.service_account import Credentials
-
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets.readonly",
-        "https://www.googleapis.com/auth/drive.readonly",
-    ]
-    creds = Credentials.from_service_account_info(json.loads(creds_json), scopes=scopes)
-    return gspread.authorize(creds)
+    conn.commit()
 
 
-def _load_sheet(worksheet_name: str) -> pd.DataFrame:
-    client = _sheets_client()
-    sheet = client.open_by_key(os.environ["SPREADSHEET_ID"]).worksheet(worksheet_name)
-    return pd.DataFrame(sheet.get_all_records())
+# ---------------------------------------------------------------------------
+# Postgres init + seed
+# ---------------------------------------------------------------------------
+
+def _init_pg() -> None:
+    conn = _pg_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_CREATE_PG)
+            cur.execute("SELECT COUNT(*) FROM events")
+            count = cur.fetchone()[0]
+        conn.commit()
+        if count == 0:
+            _seed_pg(conn)
+    finally:
+        conn.close()
+
+
+def _seed_pg(conn) -> None:
+    try:
+        rows = _load_seed_rows()
+    except FileNotFoundError:
+        return
+    with conn.cursor() as cur:
+        for row in rows:
+            cur.execute(
+                f"INSERT INTO events ({_EVENTS_COLS}) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (event_id) DO NOTHING",
+                row,
+            )
+    conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _next_event_id() -> str:
+    if _use_postgres():
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM events")
+                count = cur.fetchone()[0]
+        finally:
+            conn.close()
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        finally:
+            conn.close()
+    return f"E{count + 1:03d}"
+
+
+def _query(sql: str) -> pd.DataFrame:
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+                cols = [d[0] for d in cur.description]
+                return pd.DataFrame(cur.fetchall(), columns=cols)
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        return pd.read_sql(sql, sqlite3.connect(DB_PATH))
+
+
+# ---------------------------------------------------------------------------
+# Public write
+# ---------------------------------------------------------------------------
+
+def insert_event(data: dict) -> None:
+    row = (
+        _next_event_id(),
+        data["date"],
+        data["event_name"],
+        data["event_type"],
+        data["day_of_week"],
+        int(data["capacity"]),
+        float(data["ticket_price"]),
+        float(data["promo_spend"]),
+        float(data["bar_sales"]),
+        float(data["food_sales"]),
+        int(data["attendance"]),
+        int(data["peak_occupancy"]),
+    )
+
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO events ({_EVENTS_COLS}) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    row,
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                f"INSERT INTO events ({_EVENTS_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                row,
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
 # Public loaders
 # ---------------------------------------------------------------------------
-def _use_sheets() -> bool:
-    return bool(os.environ.get("SPREADSHEET_ID"))
-
 
 def load_events() -> pd.DataFrame:
-    """One row per event: name, type, capacity, ticket price, promo spend."""
-    if _use_sheets():
-        return _load_sheet("Events")
-    _init_db()
-    return pd.read_sql(
+    return _query(
         "SELECT event_id, date, event_name, event_type, day_of_week, "
-        "capacity, ticket_price, promo_spend FROM events ORDER BY date",
-        sqlite3.connect(DB_PATH),
+        "capacity, ticket_price, promo_spend FROM events ORDER BY date"
     )
 
 
 def load_sales() -> pd.DataFrame:
-    """One row per event: bar and food sales totals."""
-    if _use_sheets():
-        return _load_sheet("Sales")
-    _init_db()
-    return pd.read_sql(
-        "SELECT event_id, date, bar_sales, food_sales FROM events ORDER BY date",
-        sqlite3.connect(DB_PATH),
+    return _query(
+        "SELECT event_id, date, bar_sales, food_sales FROM events ORDER BY date"
     )
 
 
 def load_traffic() -> pd.DataFrame:
-    """
-    Returns one row per event with attendance and peak occupancy.
-    Column names match the CSV schema so the agent's groupby/agg is unchanged.
-    """
-    if _use_sheets():
-        return _load_sheet("Traffic")
-    _init_db()
-    return pd.read_sql(
+    return _query(
         "SELECT event_id, date, 0 AS hour, attendance AS entries, "
-        "peak_occupancy AS occupancy FROM events ORDER BY date",
-        sqlite3.connect(DB_PATH),
+        "peak_occupancy AS occupancy FROM events ORDER BY date"
     )
