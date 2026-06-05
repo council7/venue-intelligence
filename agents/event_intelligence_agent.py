@@ -84,11 +84,11 @@ class EventIntelligenceAgent:
         # somehow recorded zero attendance.
         df["avg_spend_per_guest"] = (
             df["total_sales"] / df["attendance"].replace(0, pd.NA)
-        ).round(2)
+        ).astype(float).round(2)
 
         # How full did we get, as a % of capacity? Useful for the owner.
         df["occupancy_pct"] = (
-            (df["peak_occupancy"] / df["capacity"]) * 100
+            (df["peak_occupancy"].astype(float) / df["capacity"].astype(float)) * 100
         ).round(0)
 
         # Keep a clean, ordered set of columns for display.
