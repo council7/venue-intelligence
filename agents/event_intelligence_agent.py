@@ -20,6 +20,8 @@ The class is intentionally broken into small, named steps so each piece is
 easy to read, test, and later replace with live data.
 """
 
+from datetime import date, timedelta
+
 import pandas as pd
 
 from database.db import load_events, load_sales, load_traffic
@@ -131,7 +133,55 @@ class EventIntelligenceAgent:
         }
 
     # ------------------------------------------------------------------ #
-    # Step 5: Plain-English recommendations
+    # Step 5: 30-day vs prior-30-day trend deltas
+    # ------------------------------------------------------------------ #
+    def compute_trends(self, window_days: int = 30) -> dict:
+        """Compare the current window to the prior window on key metrics."""
+        df = self.metrics.copy()
+        df["date"] = pd.to_datetime(df["date"])
+
+        today = date.today()
+        current_start = pd.Timestamp(today - timedelta(days=window_days))
+        prior_start = pd.Timestamp(today - timedelta(days=window_days * 2))
+
+        current = df[df["date"] >= current_start]
+        prior = df[(df["date"] >= prior_start) & (df["date"] < current_start)]
+
+        def _delta(curr_val, prior_val) -> float | None:
+            if prior_val == 0:
+                return None
+            return round((curr_val - prior_val) / prior_val * 100, 1)
+
+        curr_revenue = float(current["total_sales"].sum())
+        prior_revenue = float(prior["total_sales"].sum())
+
+        curr_attendance = int(current["attendance"].sum())
+        prior_attendance = int(prior["attendance"].sum())
+
+        curr_spend = (
+            round(curr_revenue / curr_attendance, 2) if curr_attendance else 0.0
+        )
+        prior_spend = (
+            round(prior_revenue / prior_attendance, 2) if prior_attendance else 0.0
+        )
+
+        return {
+            "window_days": window_days,
+            "current_revenue": curr_revenue,
+            "prior_revenue": prior_revenue,
+            "revenue_delta_pct": _delta(curr_revenue, prior_revenue),
+            "current_attendance": curr_attendance,
+            "prior_attendance": prior_attendance,
+            "attendance_delta_pct": _delta(curr_attendance, prior_attendance),
+            "current_avg_spend": curr_spend,
+            "prior_avg_spend": prior_spend,
+            "avg_spend_delta_pct": _delta(curr_spend, prior_spend),
+            "current_event_count": int(len(current)),
+            "prior_event_count": int(len(prior)),
+        }
+
+    # ------------------------------------------------------------------ #
+    # Step 6: Plain-English recommendations
     # ------------------------------------------------------------------ #
     def generate_recommendations(self, summary: dict) -> list[str]:
         """
@@ -203,6 +253,7 @@ class EventIntelligenceAgent:
         self.load_data()
         self.compute_metrics()
         summary = self.summarize()
+        trends = self.compute_trends()
         recommendations = self.generate_recommendations(summary)
 
         report_path = None
@@ -214,6 +265,7 @@ class EventIntelligenceAgent:
         return {
             "metrics": self.metrics,
             "summary": summary,
+            "trends": trends,
             "recommendations": recommendations,
             "report_path": report_path,
         }

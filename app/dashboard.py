@@ -89,13 +89,35 @@ with tab_events:
         st.info("No events logged yet. Use the **Log Event** tab to add your first event.")
     else:
         summary = results["summary"]
+        trends = results.get("trends", {})
+        W = trends.get("window_days", 30)
 
-        st.subheader("At a glance")
+        def _fmt_delta(pct):
+            return f"{pct:+.1f}%" if pct is not None else None
+
+        st.subheader(f"Last {W} days")
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Events analyzed", summary["event_count"])
-        c2.metric("Total attendance", f"{summary['total_attendance']:,}")
-        c3.metric("Total sales", f"${summary['total_sales']:,.0f}")
-        c4.metric("Avg spend / guest", f"${summary['avg_spend_per_guest']:.2f}")
+        c1.metric(
+            "Events",
+            trends.get("current_event_count", summary["event_count"]),
+            delta=f"{trends.get('current_event_count', 0) - trends.get('prior_event_count', 0):+d} vs prior {W}d"
+            if trends.get("prior_event_count") else None,
+        )
+        c2.metric(
+            "Attendance",
+            f"{trends.get('current_attendance', summary['total_attendance']):,}",
+            delta=_fmt_delta(trends.get("attendance_delta_pct")),
+        )
+        c3.metric(
+            "Revenue",
+            f"${trends.get('current_revenue', summary['total_sales']):,.0f}",
+            delta=_fmt_delta(trends.get("revenue_delta_pct")),
+        )
+        c4.metric(
+            "Avg spend / guest",
+            f"${trends.get('current_avg_spend', summary['avg_spend_per_guest']):.2f}",
+            delta=_fmt_delta(trends.get("avg_spend_delta_pct")),
+        )
 
         c5, c6 = st.columns(2)
         c5.success(
