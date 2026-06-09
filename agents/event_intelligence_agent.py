@@ -20,8 +20,11 @@ The class is intentionally broken into small, named steps so each piece is
 easy to read, test, and later replace with live data.
 """
 
+import json
+import os
 from datetime import date, timedelta
 
+import anthropic
 import pandas as pd
 
 from database.db import load_events, load_sales, load_traffic
@@ -181,9 +184,67 @@ class EventIntelligenceAgent:
         }
 
     # ------------------------------------------------------------------ #
-    # Step 6: Plain-English recommendations
+    # Step 6: Recommendations (Claude-powered, rule-based fallback)
     # ------------------------------------------------------------------ #
-    def generate_recommendations(self, summary: dict) -> list[str]:
+    def _build_recommendations_prompt(self, summary: dict, trends: dict) -> str:
+        table = self.metrics.to_markdown(index=False)
+        return f"""You are a business analyst for a small bar/lounge (~100 capacity) in Downtown Durham, NC.
+
+METRICS (all events):
+{table}
+
+SUMMARY:
+- Best event: {summary['best_event_name']} (${summary['best_event_sales']:,.0f} in sales, type: {summary['best_event_type']})
+- Weakest event: {summary['weakest_event_name']} (${summary['weakest_event_sales']:,.0f} in sales, type: {summary['weakest_event_type']})
+- Total attendance: {summary['total_attendance']:,} guests across {summary['event_count']} events
+- Overall avg spend per guest: ${summary['avg_spend_per_guest']:.2f}
+
+TREND (last {trends['window_days']}d vs prior {trends['window_days']}d):
+- Revenue: ${trends['current_revenue']:,.0f} ({f"{trends['revenue_delta_pct']:+.1f}%" if trends['revenue_delta_pct'] is not None else 'no prior data'})
+- Attendance: {trends['current_attendance']:,} ({f"{trends['attendance_delta_pct']:+.1f}%" if trends['attendance_delta_pct'] is not None else 'no prior data'})
+- Avg spend: ${trends['current_avg_spend']:.2f} ({f"{trends['avg_spend_delta_pct']:+.1f}%" if trends['avg_spend_delta_pct'] is not None else 'no prior data'})
+- Events this period: {trends['current_event_count']} vs {trends['prior_event_count']} prior
+
+Generate exactly 5 specific, actionable recommendations the owner can act on this week.
+Each recommendation should reference actual event names or numbers from the data above.
+Return a JSON array of exactly 5 strings. No keys, no explanation — only the array."""
+
+    def generate_recommendations(self, summary: dict, trends: dict | None = None) -> list[str]:
+        api_key = os.environ.get("ANTHROPIC_API_KEY")
+        if not api_key:
+            return self._rule_based_recommendations(summary)
+
+        try:
+            client = anthropic.Anthropic(api_key=api_key)
+            prompt = self._build_recommendations_prompt(summary, trends or {
+                "window_days": 30,
+                "current_revenue": summary["total_sales"],
+                "prior_revenue": 0,
+                "revenue_delta_pct": None,
+                "current_attendance": summary["total_attendance"],
+                "prior_attendance": 0,
+                "attendance_delta_pct": None,
+                "current_avg_spend": summary["avg_spend_per_guest"],
+                "avg_spend_delta_pct": None,
+                "current_event_count": summary["event_count"],
+                "prior_event_count": 0,
+            })
+            message = client.messages.create(
+                model="claude-haiku-4-5-20251001",
+                max_tokens=600,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            raw = message.content[0].text.strip()
+            # Strip markdown code fences if present (```json ... ``` or ``` ... ```)
+            if raw.startswith("```"):
+                raw = raw.split("```")[1]
+                if raw.startswith("json"):
+                    raw = raw[4:]
+            return json.loads(raw.strip())
+        except Exception:
+            return self._rule_based_recommendations(summary)
+
+    def _rule_based_recommendations(self, summary: dict) -> list[str]:
         """
         Translate the numbers into advice a non-technical owner can act on.
         These are simple rule-based insights — no AI/LLM needed yet, but this
@@ -254,7 +315,7 @@ class EventIntelligenceAgent:
         self.compute_metrics()
         summary = self.summarize()
         trends = self.compute_trends()
-        recommendations = self.generate_recommendations(summary)
+        recommendations = self.generate_recommendations(summary, trends)
 
         report_path = None
         if write_report:
