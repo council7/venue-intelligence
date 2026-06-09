@@ -58,8 +58,162 @@ logging.info(f"[venue-intelligence] Database backend: {_db_backend}")
 # ---------------------------------------------------------------------------
 # Page config
 # ---------------------------------------------------------------------------
-st.set_page_config(page_title="Venue Intelligence", page_icon="🍸", layout="wide")
-st.title("🍸 AI Venue Intelligence")
+st.set_page_config(page_title="Venue Intelligence", page_icon="🌹", layout="wide")
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500&display=swap');
+
+/* ── Base ─────────────────────────────────────────────────── */
+html, body, .stApp {
+    background: #0f0b12;
+}
+
+/* Sidebar / secondary backgrounds pick up secondaryBackgroundColor,
+   but reinforce here for form containers and tab panels */
+section[data-testid="stSidebar"],
+div[data-testid="stForm"],
+div[data-testid="stVerticalBlock"] > div[data-testid="stHorizontalBlock"] {
+    background: transparent;
+}
+
+/* ── Typography ───────────────────────────────────────────── */
+h1, h2, h3, h4 {
+    font-family: 'Cormorant Garamond', Georgia, serif !important;
+    letter-spacing: 0.04em;
+    font-weight: 400;
+}
+
+p, label, div, span, td, th, .stMarkdown {
+    font-family: 'Jost', sans-serif !important;
+    font-weight: 300;
+}
+
+/* ── Title ────────────────────────────────────────────────── */
+h1 {
+    font-size: 2.6rem !important;
+    font-weight: 300 !important;
+    background: linear-gradient(100deg, #f0c4cc 0%, #c96b7e 45%, #7d3a54 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    padding-bottom: 0.15rem;
+}
+
+/* Decorative rule under the title */
+h1::after {
+    content: "";
+    display: block;
+    margin-top: 0.4rem;
+    height: 1px;
+    background: linear-gradient(90deg, #c96b7e44, #c96b7e, #c96b7e44);
+}
+
+/* ── Tabs ─────────────────────────────────────────────────── */
+.stTabs [data-baseweb="tab-list"] {
+    border-bottom: 1px solid rgba(201, 107, 126, 0.25);
+    gap: 0.5rem;
+}
+
+.stTabs [data-baseweb="tab"] {
+    font-family: 'Jost', sans-serif !important;
+    font-size: 0.72rem !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.14em !important;
+    text-transform: uppercase;
+    color: #b8a0aa !important;
+    padding: 0.5rem 1rem !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    border-bottom: 2px solid transparent !important;
+    transition: color 0.2s, border-color 0.2s;
+}
+
+.stTabs [aria-selected="true"] {
+    color: #e8a0b0 !important;
+    border-bottom: 2px solid #c96b7e !important;
+    background: transparent !important;
+}
+
+/* ── Metric cards ─────────────────────────────────────────── */
+[data-testid="stMetric"] {
+    background: rgba(201, 107, 126, 0.07);
+    border: 1px solid rgba(201, 107, 126, 0.22);
+    border-radius: 10px;
+    padding: 1rem 1.1rem !important;
+}
+
+[data-testid="stMetricLabel"] p {
+    font-size: 0.7rem !important;
+    letter-spacing: 0.12em !important;
+    text-transform: uppercase;
+    color: #b8a0aa !important;
+}
+
+[data-testid="stMetricValue"] {
+    font-family: 'Cormorant Garamond', serif !important;
+    font-size: 1.9rem !important;
+    font-weight: 400 !important;
+    color: #f0d8de !important;
+}
+
+[data-testid="stMetricDelta"] svg { display: none; }
+[data-testid="stMetricDelta"] > div {
+    font-size: 0.72rem !important;
+    letter-spacing: 0.06em;
+}
+
+/* ── Buttons ──────────────────────────────────────────────── */
+.stButton > button[kind="primary"],
+button[kind="primary"] {
+    background: linear-gradient(135deg, #7d3a54 0%, #c96b7e 100%) !important;
+    border: none !important;
+    border-radius: 6px !important;
+    font-family: 'Jost', sans-serif !important;
+    font-size: 0.78rem !important;
+    letter-spacing: 0.12em !important;
+    text-transform: uppercase;
+    color: #fce8ed !important;
+    padding: 0.45rem 1.4rem !important;
+    transition: opacity 0.2s;
+}
+
+.stButton > button[kind="primary"]:hover { opacity: 0.85 !important; }
+
+/* ── Success / Warning callouts ───────────────────────────── */
+div[data-testid="stAlert"] {
+    border-radius: 8px;
+    border-left-width: 3px !important;
+}
+
+/* ── Dividers ─────────────────────────────────────────────── */
+hr {
+    border-color: rgba(201, 107, 126, 0.18) !important;
+}
+
+/* ── Subheaders ───────────────────────────────────────────── */
+h2 {
+    font-size: 1.35rem !important;
+    color: #e8c0ca !important;
+    margin-top: 1.4rem !important;
+}
+
+/* ── Caption / small text ─────────────────────────────────── */
+small, .stCaption, [data-testid="stCaptionContainer"] p {
+    color: #8a6e78 !important;
+    font-size: 0.72rem !important;
+    letter-spacing: 0.06em;
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.title("Urban Rose")
+st.markdown(
+    "<p style='font-family:Cormorant Garamond,serif; font-size:1rem; "
+    "color:#8a6e78; letter-spacing:0.18em; text-transform:uppercase; "
+    "margin-top:-0.8rem; margin-bottom:1.2rem;'>Venue Intelligence</p>",
+    unsafe_allow_html=True,
+)
 
 _data_source = "Google Sheets" if os.environ.get("SPREADSHEET_ID") else "local database"
 st.caption(f"Data source: {_data_source}")
@@ -77,13 +231,25 @@ def run_event_agent() -> dict:
 # Tabs
 # ---------------------------------------------------------------------------
 tab_events, tab_log, tab_flow, tab_marketing, tab_report = st.tabs(
-    ["📊 Event Intelligence", "📝 Log Event", "🚶 Customer Flow", "📣 Marketing", "📋 Daily Report"]
+    ["🌹 Event Intelligence", "✦ Log Event", "◈ Customer Flow", "✦ Marketing", "◈ Daily Report"]
 )
 
 # ── Event Intelligence ──────────────────────────────────────────────────────
 with tab_events:
     results = run_event_agent()
     metrics = results["metrics"]
+
+    # ⚠ TESTING PHASE — remove this block before final deployment ⚠
+    # Checks for synthetic [TEST] events inserted by data/test_phase_seed.py.
+    # Run `python data/test_phase_seed.py --purge` to remove all test data.
+    if not metrics.empty and metrics["event_name"].str.startswith("[TEST]").any():
+        test_count = metrics["event_name"].str.startswith("[TEST]").sum()
+        st.warning(
+            f"**Testing phase active** — {test_count} synthetic test event(s) are included "
+            "in this data. Run `python data/test_phase_seed.py --purge` and remove this "
+            "banner before final deployment.",
+            icon="⚠️",
+        )
 
     if metrics.empty:
         st.info("No events logged yet. Use the **Log Event** tab to add your first event.")
