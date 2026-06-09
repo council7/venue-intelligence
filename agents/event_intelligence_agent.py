@@ -184,7 +184,58 @@ class EventIntelligenceAgent:
         }
 
     # ------------------------------------------------------------------ #
-    # Step 6: ROI opportunity summary
+    # Step 6: Per-type revenue forecasts
+    # ------------------------------------------------------------------ #
+    def compute_forecasts(self, window: int = 4) -> list[dict]:
+        """
+        For each event type with ≥ 2 occurrences, project the next event's
+        expected revenue, attendance, and avg spend using a rolling average
+        of the most recent `window` events.  Includes ± 1 std-dev confidence
+        and an up/stable/down trend signal.
+        """
+        df = self.metrics.copy()
+        df["date"] = pd.to_datetime(df["date"])
+
+        forecasts = []
+        for event_type, group in df.groupby("event_type"):
+            group = group.sort_values("date")
+            if len(group) < 2:
+                continue
+
+            recent = group.tail(window)
+
+            proj_revenue  = float(recent["total_sales"].mean())
+            proj_attend   = float(recent["attendance"].mean())
+            proj_spend    = float(recent["avg_spend_per_guest"].mean())
+            revenue_std   = float(recent["total_sales"].std())
+
+            # Trend: avg of first half vs avg of second half of all data points
+            mid = max(1, len(group) // 2)
+            first_half_avg  = float(group.head(mid)["total_sales"].mean())
+            second_half_avg = float(group.tail(mid)["total_sales"].mean())
+            delta = second_half_avg - first_half_avg
+            threshold = first_half_avg * 0.05  # 5% band = stable
+            if delta > threshold:
+                trend = "up"
+            elif delta < -threshold:
+                trend = "down"
+            else:
+                trend = "stable"
+
+            forecasts.append({
+                "event_type":       event_type,
+                "projected_revenue": round(proj_revenue),
+                "revenue_std":       round(revenue_std),
+                "projected_attendance": round(proj_attend),
+                "projected_avg_spend":  round(proj_spend, 2),
+                "trend":            trend,
+                "data_points":      int(len(group)),
+            })
+
+        return sorted(forecasts, key=lambda x: x["projected_revenue"], reverse=True)
+
+    # ------------------------------------------------------------------ #
+    # Step 7: ROI opportunity summary
     # ------------------------------------------------------------------ #
     def compute_roi_summary(self) -> dict:
         """Quantify the dollar gap between current performance and potential."""
@@ -360,6 +411,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         self.compute_metrics()
         summary = self.summarize()
         trends = self.compute_trends()
+        forecasts = self.compute_forecasts()
         roi = self.compute_roi_summary()
         recommendations = self.generate_recommendations(summary, trends)
 
@@ -373,6 +425,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
             "metrics": self.metrics,
             "summary": summary,
             "trends": trends,
+            "forecasts": forecasts,
             "roi": roi,
             "recommendations": recommendations,
             "report_path": report_path,

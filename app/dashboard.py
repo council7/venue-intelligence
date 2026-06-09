@@ -250,6 +250,47 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
     padding: 0.3rem 0;
     border-bottom: 1px solid rgba(201,107,126,0.08);
 }
+
+/* ── Forecast widget ───────────────────────────────────────── */
+.forecast-row {
+    display: flex;
+    align-items: center;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid rgba(201,107,126,0.10);
+    gap: 0.5rem;
+}
+.forecast-row:last-child { border-bottom: none; }
+.forecast-type {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 1.05rem;
+    font-weight: 400;
+    color: #e8c0ca;
+    min-width: 160px;
+}
+.forecast-revenue {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.92rem;
+    color: #f0d8de;
+    font-weight: 500;
+    min-width: 145px;
+}
+.forecast-sub {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.78rem;
+    color: #9b7a84;
+    flex: 1;
+}
+.forecast-trend-up     { color: #7ec99a; font-size: 0.78rem; min-width: 90px; }
+.forecast-trend-down   { color: #c97a7a; font-size: 0.78rem; min-width: 90px; }
+.forecast-trend-stable { color: #9b8a7a; font-size: 0.78rem; min-width: 90px; }
+.forecast-pts {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    color: #6a5060;
+    text-align: right;
+    min-width: 70px;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -380,6 +421,38 @@ with tab_events:
   {insights_html}
 </div>
 """, unsafe_allow_html=True)
+
+        # ── Forecast widget ──────────────────────────────────────────────
+        forecasts = results.get("forecasts", [])
+        if forecasts:
+            st.subheader("Next event forecasts")
+            st.caption("Projected performance based on historical averages per event type.")
+
+            _TREND_LABEL = {"up": "↑ trending up", "down": "↓ trending down", "stable": "→ stable"}
+            _TREND_CLASS = {"up": "forecast-trend-up", "down": "forecast-trend-down", "stable": "forecast-trend-stable"}
+
+            TYPE_DISPLAY = {
+                "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
+                "comedy": "Comedy Night", "tasting": "Wine / Spirits Tasting",
+                "open_mic": "Open Mic", "other": "Other",
+            }
+
+            rows_html = ""
+            for f in forecasts:
+                label     = TYPE_DISPLAY.get(f["event_type"], f["event_type"].replace("_", " ").title())
+                trend_cls = _TREND_CLASS[f["trend"]]
+                trend_lbl = _TREND_LABEL[f["trend"]]
+                pts_label = f"{f['data_points']} event{'s' if f['data_points'] != 1 else ''}"
+                rows_html += f"""
+<div class="forecast-row">
+  <span class="forecast-type">{label}</span>
+  <span class="forecast-revenue">${f['projected_revenue']:,} <span style="color:#6a5060;font-size:0.75rem;">± ${f['revenue_std']:,}</span></span>
+  <span class="forecast-sub">~{f['projected_attendance']:.0f} guests &nbsp;·&nbsp; ${f['projected_avg_spend']:.2f}/guest</span>
+  <span class="{trend_cls}">{trend_lbl}</span>
+  <span class="forecast-pts">{pts_label}</span>
+</div>"""
+
+            st.markdown(f'<div style="margin:0.5rem 0 1.5rem;">{rows_html}</div>', unsafe_allow_html=True)
 
         st.subheader("Full recommendations")
         for rec in results["recommendations"]:
