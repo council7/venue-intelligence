@@ -103,7 +103,7 @@ class EventIntelligenceAgent:
         # Keep a clean, ordered set of columns for display.
         self.metrics = df[[
             "event_id", "date", "event_name", "event_type", "day_of_week",
-            "attendance", "peak_occupancy", "occupancy_pct",
+            "capacity", "attendance", "peak_occupancy", "occupancy_pct",
             "total_sales", "avg_spend_per_guest", "promo_spend",
         ]].copy()
 
@@ -184,7 +184,52 @@ class EventIntelligenceAgent:
         }
 
     # ------------------------------------------------------------------ #
-    # Step 6: Recommendations (Claude-powered, rule-based fallback)
+    # Step 6: ROI opportunity summary
+    # ------------------------------------------------------------------ #
+    def compute_roi_summary(self) -> dict:
+        """Quantify the dollar gap between current performance and potential."""
+        df = self.metrics.copy()
+
+        total_sales = float(df["total_sales"].sum())
+        total_attendance = int(df["attendance"].sum())
+        total_promo = float(df["promo_spend"].sum())
+        overall_avg_spend = total_sales / total_attendance if total_attendance else 0.0
+
+        # Best avg spend by event type (not individual event — avoids one-off outliers)
+        type_avg = (
+            df.groupby("event_type")
+            .apply(lambda g: g["total_sales"].sum() / g["attendance"].sum()
+                   if g["attendance"].sum() > 0 else 0.0)
+        )
+        best_type_avg_spend = float(type_avg.max())
+
+        # Opportunity = closing the per-guest spend gap across all attendees
+        spend_gap = best_type_avg_spend - overall_avg_spend
+        opportunity_value = round(spend_gap * total_attendance)
+
+        # Promo ROI: revenue generated per $1 of marketing spend
+        promo_roi = round(total_sales / total_promo, 1) if total_promo > 0 else None
+
+        # Capacity opportunity: revenue if under-75% nights reached 80% occupancy
+        low_cap = df[df["occupancy_pct"] < 75].copy()
+        capacity_opportunity = 0.0
+        for _, row in low_cap.iterrows():
+            gap_guests = max(0.0, row["capacity"] * 0.80 - row["attendance"])
+            if row["avg_spend_per_guest"] > 0:
+                capacity_opportunity += gap_guests * row["avg_spend_per_guest"]
+
+        return {
+            "opportunity_value":    opportunity_value,
+            "spend_gap_per_guest":  round(spend_gap, 2),
+            "overall_avg_spend":    round(overall_avg_spend, 2),
+            "best_type_avg_spend":  round(best_type_avg_spend, 2),
+            "promo_roi":            promo_roi,
+            "capacity_opportunity": round(capacity_opportunity),
+            "underperforming_count": int(len(low_cap)),
+        }
+
+    # ------------------------------------------------------------------ #
+    # Step 7: Recommendations (Claude-powered, rule-based fallback)
     # ------------------------------------------------------------------ #
     def _build_recommendations_prompt(self, summary: dict, trends: dict) -> str:
         table = self.metrics.to_markdown(index=False)
@@ -315,6 +360,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         self.compute_metrics()
         summary = self.summarize()
         trends = self.compute_trends()
+        roi = self.compute_roi_summary()
         recommendations = self.generate_recommendations(summary, trends)
 
         report_path = None
@@ -327,6 +373,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
             "metrics": self.metrics,
             "summary": summary,
             "trends": trends,
+            "roi": roi,
             "recommendations": recommendations,
             "report_path": report_path,
         }

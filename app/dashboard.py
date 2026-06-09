@@ -204,6 +204,52 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
     font-size: 0.72rem !important;
     letter-spacing: 0.06em;
 }
+
+/* ── ROI card ──────────────────────────────────────────────── */
+.roi-card {
+    background: linear-gradient(135deg, rgba(125,58,84,0.18) 0%, rgba(201,107,126,0.10) 100%);
+    border: 1px solid rgba(201,107,126,0.35);
+    border-radius: 12px;
+    padding: 1.4rem 1.8rem 1.2rem;
+    margin: 1.2rem 0 0.4rem;
+}
+.roi-headline {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 3rem;
+    font-weight: 300;
+    color: #f0d8de;
+    line-height: 1;
+    margin: 0 0 0.15rem;
+}
+.roi-label {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.7rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #b8a0aa;
+    margin-bottom: 1.1rem;
+}
+.roi-divider {
+    border: none;
+    border-top: 1px solid rgba(201,107,126,0.2);
+    margin: 1rem 0 0.8rem;
+}
+.roi-insight-label {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.68rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #9b6e7a;
+    margin-bottom: 0.5rem;
+}
+.roi-insight-item {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.88rem;
+    color: #e0ccd2;
+    line-height: 1.55;
+    padding: 0.3rem 0;
+    border-bottom: 1px solid rgba(201,107,126,0.08);
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -295,7 +341,47 @@ with tab_events:
             f"(${summary['weakest_event_sales']:,.0f})"
         )
 
-        st.subheader("Recommendations")
+        # ── ROI Opportunity Card ─────────────────────────────────────────
+        roi = results.get("roi", {})
+        if roi and roi.get("opportunity_value", 0) > 0:
+            recs = results["recommendations"]
+            insights_html = "".join(
+                f'<div class="roi-insight-item">◦ &nbsp;{rec}</div>'
+                for rec in recs[:3]
+            )
+
+            promo_line = (
+                f'<b>${roi["promo_roi"]:.1f}</b> returned per $1 of marketing spend'
+                if roi.get("promo_roi") else ""
+            )
+            cap_line = (
+                f'<b>${roi["capacity_opportunity"]:,.0f}</b> available by filling '
+                f'{roi["underperforming_count"]} underperforming night(s) to 80% capacity'
+                if roi.get("capacity_opportunity", 0) > 0 else ""
+            )
+            gap_line = (
+                f'<b>${roi["spend_gap_per_guest"]:.2f}</b> avg spend gap per guest '
+                f'vs your top-performing event type'
+            )
+
+            supporting = " &nbsp;·&nbsp; ".join(
+                line for line in [gap_line, promo_line, cap_line] if line
+            )
+
+            st.markdown(f"""
+<div class="roi-card">
+  <div class="roi-headline">${roi['opportunity_value']:,}</div>
+  <div class="roi-label">identified revenue opportunity</div>
+  <div style="font-family:'Jost',sans-serif;font-size:0.82rem;color:#c9a0aa;line-height:1.6;">
+    {supporting}
+  </div>
+  <hr class="roi-divider"/>
+  <div class="roi-insight-label">AI Insights</div>
+  {insights_html}
+</div>
+""", unsafe_allow_html=True)
+
+        st.subheader("Full recommendations")
         for rec in results["recommendations"]:
             st.markdown(f"- {rec}")
 
