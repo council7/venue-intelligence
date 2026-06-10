@@ -24,6 +24,7 @@ from agents.event_intelligence_agent import EventIntelligenceAgent
 from agents.customer_flow_agent import CustomerFlowAgent
 from agents.marketing_agent import MarketingAgent
 from agents.daily_report_agent import DailyReportAgent
+from agents.booking_optimizer_agent import BookingOptimizerAgent
 from database.db import insert_event, load_daily_reports, load_latest_daily_report
 
 
@@ -291,6 +292,98 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
     text-align: right;
     min-width: 70px;
 }
+
+/* ── Optimizer tab ─────────────────────────────────────────── */
+@keyframes roseGlow {
+    from { box-shadow: 0 0 6px rgba(201,107,126,0.15), 0 0 14px rgba(201,107,126,0.07); }
+    to   { box-shadow: 0 0 20px rgba(201,107,126,0.45), 0 0 36px rgba(201,107,126,0.18); }
+}
+.opt-week-new {
+    border: 1px solid rgba(201,107,126,0.55);
+    border-radius: 10px;
+    padding: 1rem 1.4rem 0.8rem;
+    margin-bottom: 1.2rem;
+    animation: roseGlow 2.6s ease-in-out infinite alternate;
+}
+.opt-week-retained {
+    border: 1px solid rgba(201,107,126,0.14);
+    border-radius: 10px;
+    padding: 1rem 1.4rem 0.8rem;
+    margin-bottom: 1.2rem;
+}
+.opt-week-header {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 1.15rem;
+    font-weight: 400;
+    color: #e8c0ca;
+    margin-bottom: 0.7rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+.opt-new-badge {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.6rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #c96b7e;
+    border: 1px solid rgba(201,107,126,0.5);
+    border-radius: 4px;
+    padding: 0.1rem 0.4rem;
+}
+.opt-event-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.8rem;
+    padding: 0.38rem 0;
+    border-bottom: 1px solid rgba(201,107,126,0.07);
+}
+.opt-event-row:last-child { border-bottom: none; }
+.opt-event-date {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.72rem;
+    color: #7a5a64;
+    min-width: 90px;
+}
+.opt-event-name {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 1rem;
+    color: #ede0e5;
+    min-width: 180px;
+}
+.opt-event-rev {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.82rem;
+    color: #c9a0aa;
+    min-width: 80px;
+}
+.opt-event-factor {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.75rem;
+    color: #7a5a64;
+    font-style: italic;
+    flex: 1;
+}
+.opt-prev-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.8rem;
+    padding: 0.38rem 0;
+    border-bottom: 1px solid rgba(201,107,126,0.07);
+}
+.opt-prev-row:last-child { border-bottom: none; }
+.opt-actual-badge-pos {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.72rem;
+    color: #7ec99a;
+    min-width: 70px;
+}
+.opt-actual-badge-neg {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.72rem;
+    color: #c97a7a;
+    min-width: 70px;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -317,8 +410,8 @@ def run_event_agent() -> dict:
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
-tab_events, tab_log, tab_flow, tab_marketing, tab_report = st.tabs(
-    ["🌹 Event Intelligence", "✦ Log Event", "◈ Customer Flow", "✦ Marketing", "◈ Daily Report"]
+tab_events, tab_log, tab_flow, tab_marketing, tab_report, tab_optimizer = st.tabs(
+    ["🌹 Event Intelligence", "✦ Log Event", "◈ Customer Flow", "✦ Marketing", "◈ Daily Report", "📅 Optimizer"]
 )
 
 # ── Event Intelligence ──────────────────────────────────────────────────────
@@ -623,3 +716,126 @@ with tab_report:
             st.markdown(row["report_text"])
     else:
         st.caption("No historical reports yet.")
+
+# ── Booking Optimizer ────────────────────────────────────────────────────────
+with tab_optimizer:
+    st.subheader("Booking Optimizer")
+    st.caption("3-week AI-recommended event calendar. Each week is generated once and retained until it passes.")
+
+    _event_results = run_event_agent()
+
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        st.warning("ANTHROPIC_API_KEY is required to generate schedules. Add it to .streamlit/secrets.toml.")
+    else:
+        with st.spinner("Loading schedule…"):
+            _opt = BookingOptimizerAgent().run(_event_results)
+
+        _TYPE_DISPLAY_DASH = {
+            "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
+            "comedy": "Comedy Night", "tasting": "Wine & Spirits Tasting",
+            "open_mic": "Open Mic", "other": "Other",
+        }
+
+        # ── Previous week ────────────────────────────────────────────────
+        from datetime import date as _date, timedelta as _td
+        _prev_monday = (_date.today() - _td(days=_date.today().weekday())) - _td(weeks=1)
+        _prev_sunday = _prev_monday + _td(days=6)
+
+        st.markdown(f"#### Last week &nbsp;<span style='font-family:Jost;font-size:0.8rem;color:#7a5a64;font-weight:300;'>{_prev_monday.strftime('%b %d')} – {_prev_sunday.strftime('%b %d')}</span>", unsafe_allow_html=True)
+
+        _prev = _opt["previous_week_events"]
+        if _prev.empty:
+            st.caption("No events logged for last week.")
+        else:
+            _prev_rows = ""
+            for _, _row in _prev.iterrows():
+                _rev = float(_row.get("bar_sales", 0)) + float(_row.get("food_sales", 0))
+                _name = _row["event_name"]
+                _peak = int(_row.get("peak_occupancy", 0))
+                _prev_rows += f"""
+<div class="opt-prev-row">
+  <span class="opt-event-date">{_row['date']}</span>
+  <span class="opt-event-name">{_name}</span>
+  <span class="opt-event-rev">${_rev:,.0f}</span>
+  <span class="opt-event-factor">peak {_peak} guests</span>
+</div>"""
+            st.markdown(f'<div style="margin-bottom:1.4rem;">{_prev_rows}</div>', unsafe_allow_html=True)
+
+        st.divider()
+
+        # ── 3-week forward schedule ──────────────────────────────────────
+        st.markdown("#### Recommended schedule")
+
+        _actuals_by_date = {a["date"]: a for a in _opt.get("actuals", [])}
+
+        for _week in _opt["weeks"]:
+            _ws   = _week["week_start"]
+            _we   = _ws + _td(days=6)
+            _sched = _week["schedule"]
+            _cls  = "opt-week-new" if _week["is_new"] else "opt-week-retained"
+            _badge = '<span class="opt-new-badge">new</span>' if _week["is_new"] else ""
+
+            _event_rows = ""
+            for _ev in _sched.get("events", []):
+                _dname  = _TYPE_DISPLAY_DASH.get(_ev["event_type"], _ev.get("display_name", _ev["event_type"]))
+                _factor = _ev.get("key_factor", "")
+                _actual = _actuals_by_date.get(_ev["date"])
+
+                if _actual:
+                    _delta   = _actual["revenue_delta"]
+                    _dpct    = _actual.get("revenue_delta_pct", 0) or 0
+                    _dcls    = "opt-actual-badge-pos" if _delta >= 0 else "opt-actual-badge-neg"
+                    _dsign   = "+" if _delta >= 0 else ""
+                    _actual_html = (
+                        f'<span class="{_dcls}">'
+                        f'actual ${_actual["actual_revenue"]:,.0f} ({_dsign}{_dpct:.1f}%)'
+                        f'</span>'
+                    )
+                else:
+                    _actual_html = ""
+
+                _event_rows += f"""
+<div class="opt-event-row">
+  <span class="opt-event-date">{_ev['date']} {_ev.get('day_of_week','')[:3]}</span>
+  <span class="opt-event-name">{_dname}</span>
+  <span class="opt-event-rev">${_ev['projected_revenue']:,}</span>
+  <span class="opt-event-factor">{_factor}</span>
+  {_actual_html}
+</div>"""
+
+            st.markdown(f"""
+<div class="{_cls}">
+  <div class="opt-week-header">
+    {_ws.strftime('%b %d')} – {_we.strftime('%b %d, %Y')} {_badge}
+  </div>
+  {_event_rows}
+</div>""", unsafe_allow_html=True)
+
+        # ── Data caption ─────────────────────────────────────────────────
+        st.markdown(
+            f"<p style='font-family:Jost,sans-serif;font-size:0.68rem;color:#6a5060;"
+            f"letter-spacing:0.08em;margin-top:0.5rem;'>"
+            f"data fields analyzed: {_opt['data_fields_analyzed']:,}</p>",
+            unsafe_allow_html=True,
+        )
+
+        # ── Actual vs predicted summary ──────────────────────────────────
+        if _opt.get("actuals"):
+            st.divider()
+            st.markdown("#### Actual vs. predicted")
+            for _a in _opt["actuals"]:
+                _delta  = _a["revenue_delta"]
+                _dpct   = _a.get("revenue_delta_pct", 0) or 0
+                _color  = "#7ec99a" if _delta >= 0 else "#c97a7a"
+                _sign   = "+" if _delta >= 0 else ""
+                st.markdown(
+                    f"<div style='font-family:Jost,sans-serif;font-size:0.85rem;"
+                    f"color:#e0ccd2;padding:0.3rem 0;border-bottom:1px solid rgba(201,107,126,0.08);'>"
+                    f"<b>{_a['date']}</b> &nbsp;·&nbsp; "
+                    f"predicted ${_a['predicted_revenue']:,} &nbsp;→&nbsp; "
+                    f"actual <span style='color:{_color};'>${_a['actual_revenue']:,.0f} "
+                    f"({_sign}{_dpct:.1f}%)</span> &nbsp;·&nbsp; "
+                    f"{_a['actual_attendance']} guests"
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )

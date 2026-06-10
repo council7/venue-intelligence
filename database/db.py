@@ -52,6 +52,22 @@ _EVENTS_COLS = (
     "attendance, peak_occupancy"
 )
 
+_CREATE_OPTIMIZER_SQLITE = """
+CREATE TABLE IF NOT EXISTS optimizer_schedule (
+    week_start   TEXT PRIMARY KEY,
+    schedule_json TEXT NOT NULL,
+    generated_at TEXT DEFAULT (datetime('now'))
+)
+"""
+
+_CREATE_OPTIMIZER_PG = """
+CREATE TABLE IF NOT EXISTS optimizer_schedule (
+    week_start    TEXT PRIMARY KEY,
+    schedule_json TEXT NOT NULL,
+    generated_at  TIMESTAMP DEFAULT now()
+)
+"""
+
 _CREATE_SQLITE = """
 CREATE TABLE IF NOT EXISTS events (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +144,7 @@ def _init_sqlite() -> None:
     conn = sqlite3.connect(DB_PATH)
     try:
         conn.execute(_CREATE_SQLITE)
+        conn.execute(_CREATE_OPTIMIZER_SQLITE)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
             _seed_sqlite(conn)
@@ -157,6 +174,7 @@ def _init_pg() -> None:
     try:
         with conn.cursor() as cur:
             cur.execute(_CREATE_PG)
+            cur.execute(_CREATE_OPTIMIZER_PG)
             cur.execute("SELECT COUNT(*) FROM events")
             count = cur.fetchone()[0]
         conn.commit()
@@ -368,3 +386,74 @@ def load_latest_daily_report() -> dict | None:
             "generated_at": row["generated_at"],
         }
     return None
+
+
+# ---------------------------------------------------------------------------
+# Optimizer schedule
+# ---------------------------------------------------------------------------
+
+def save_optimizer_week(week_start: str, schedule_json: str) -> None:
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO optimizer_schedule (week_start, schedule_json) "
+                    "VALUES (%s, %s) "
+                    "ON CONFLICT (week_start) DO UPDATE "
+                    "SET schedule_json = EXCLUDED.schedule_json, generated_at = now()",
+                    (week_start, schedule_json),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO optimizer_schedule (week_start, schedule_json) "
+                "VALUES (?, ?)",
+                (week_start, schedule_json),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def load_optimizer_weeks(week_starts: list[str]) -> dict[str, dict]:
+    """Return {week_start: schedule_dict} for any stored weeks in the list."""
+    import json as _json
+    if not week_starts:
+        return {}
+    placeholders = ",".join("?" * len(week_starts)) if not _use_postgres() else ",".join(["%s"] * len(week_starts))
+    sql = f"SELECT week_start, schedule_json FROM optimizer_schedule WHERE week_start IN ({placeholders})"
+
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, week_starts)
+                rows = cur.fetchall()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            rows = conn.execute(sql, week_starts).fetchall()
+        finally:
+            conn.close()
+
+    return {row[0]: _json.loads(row[1]) for row in rows}
+
+
+def load_events_in_range(start_date: str, end_date: str) -> pd.DataFrame:
+    return _query(
+        f"SELECT event_id, date, event_name, event_type, day_of_week, "
+        f"attendance, peak_occupancy, bar_sales, food_sales "
+        f"FROM events WHERE date >= '{start_date}' AND date <= '{end_date}' "
+        f"ORDER BY date"
+    )

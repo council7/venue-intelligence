@@ -30,6 +30,7 @@ USAGE:
 """
 
 import argparse
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -37,7 +38,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from database.db import insert_event, load_events, _use_postgres, _pg_conn, _init_pg
+from database.db import insert_event, load_events, save_optimizer_week, _use_postgres, _pg_conn, _init_pg
 
 # ---------------------------------------------------------------------------
 # Test events
@@ -224,7 +225,65 @@ TEST_EVENTS = [
         "bar_sales": 1418.0, "food_sales": 1675.0,
         "promo_spend": 100.0, "attendance": 62, "peak_occupancy": 58,
     },
+
+    # ── Current week (June 8–14) — actual vs. predicted demo ────────────────
+    # ⚠ TESTING PHASE — matches the TEST_OPTIMIZER_WEEK schedule below.
+    # These two events land on predicted dates so the optimizer tab shows
+    # an actual vs. predicted comparison immediately after seeding.
+    {
+        "event_name": "[TEST] Comedy Night",
+        "event_type": "comedy",
+        "date": "2026-06-12",
+        "day_of_week": "Friday",
+        "capacity": 100, "ticket_price": 12.0,
+        "bar_sales": 2510.0, "food_sales": 390.0,
+        "promo_spend": 130.0, "attendance": 84, "peak_occupancy": 76,
+    },
+    {
+        "event_name": "[TEST] Saturday DJ Night",
+        "event_type": "dj",
+        "date": "2026-06-13",
+        "day_of_week": "Saturday",
+        "capacity": 100, "ticket_price": 15.0,
+        "bar_sales": 3050.0, "food_sales": 395.0,
+        "promo_spend": 295.0, "attendance": 92, "peak_occupancy": 89,
+    },
 ]
+
+# ---------------------------------------------------------------------------
+# Test optimizer schedule — week of June 8
+# Predicts the two events above so the actual vs. predicted panel populates.
+# ⚠ TESTING PHASE — remove with --purge before final deployment.
+# ---------------------------------------------------------------------------
+TEST_OPTIMIZER_WEEK = {
+    "week_start": "2026-06-08",
+    "events": [
+        {
+            "date": "2026-06-12",
+            "day_of_week": "Friday",
+            "event_type": "comedy",
+            "display_name": "Comedy Night",
+            "projected_revenue": 2340,
+            "key_factor": "Trending up, strong Friday draw",
+        },
+        {
+            "date": "2026-06-13",
+            "day_of_week": "Saturday",
+            "event_type": "dj",
+            "display_name": "DJ Night",
+            "projected_revenue": 3450,
+            "key_factor": "Highest revenue type, 90%+ capacity record",
+        },
+        {
+            "date": "2026-06-14",
+            "day_of_week": "Sunday",
+            "event_type": "tasting",
+            "display_name": "Wine & Spirits Tasting",
+            "projected_revenue": 2890,
+            "key_factor": "Top avg spend at $51/guest",
+        },
+    ],
+}
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +307,14 @@ def seed() -> None:
     for event in TEST_EVENTS:
         insert_event(event)
 
+    # Seed the test optimizer schedule so actual vs. predicted demo works immediately
+    save_optimizer_week(
+        TEST_OPTIMIZER_WEEK["week_start"],
+        json.dumps(TEST_OPTIMIZER_WEEK),
+    )
+
     print(f"✓ Seeded {len(TEST_EVENTS)} test events into the database.")
+    print("✓ Seeded test optimizer schedule for week of 2026-06-08.")
     print("  Run --purge to remove them before deployment.")
 
 
@@ -260,17 +326,25 @@ def purge() -> None:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM events WHERE event_name LIKE '[TEST]%'")
                 deleted = cur.rowcount
+                cur.execute(
+                    "DELETE FROM optimizer_schedule WHERE week_start = %s",
+                    (TEST_OPTIMIZER_WEEK["week_start"],),
+                )
             conn.commit()
         finally:
             conn.close()
     else:
-        import os
-        from pathlib import Path
+        from database.db import _init_sqlite
+        _init_sqlite()
         db_path = PROJECT_ROOT / "data" / "venue.db"
         conn = sqlite3.connect(db_path)
         try:
             cur = conn.execute("DELETE FROM events WHERE event_name LIKE '[TEST]%'")
             deleted = cur.rowcount
+            conn.execute(
+                "DELETE FROM optimizer_schedule WHERE week_start = ?",
+                (TEST_OPTIMIZER_WEEK["week_start"],),
+            )
             conn.commit()
         finally:
             conn.close()
