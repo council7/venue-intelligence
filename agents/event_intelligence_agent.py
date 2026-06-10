@@ -235,64 +235,7 @@ class EventIntelligenceAgent:
         return sorted(forecasts, key=lambda x: x["projected_revenue"], reverse=True)
 
     # ------------------------------------------------------------------ #
-    # Step 7: Previous week actual vs historical average
-    # ------------------------------------------------------------------ #
-    def compute_previous_week_vs_historical(self) -> list[dict]:
-        """
-        For each event logged in the previous Mon–Sun week, compare actual
-        revenue and attendance against the historical average of all prior
-        events of the same type.  Returns an empty list when no events fall
-        in the previous week.
-        """
-        df = self.metrics.copy()
-        df["date"] = pd.to_datetime(df["date"])
-
-        today = date.today()
-        prev_monday = pd.Timestamp(today - timedelta(days=today.weekday() + 7))
-        prev_sunday = prev_monday + pd.Timedelta(days=6)
-
-        prev_week = df[(df["date"] >= prev_monday) & (df["date"] <= prev_sunday)]
-        if prev_week.empty:
-            return []
-
-        rows = []
-        for _, row in prev_week.sort_values("date").iterrows():
-            prior = df[
-                (df["event_type"] == row["event_type"]) &
-                (df["date"] < prev_monday)
-            ]
-
-            if prior.empty:
-                hist_avg_revenue    = None
-                hist_avg_attendance = None
-                revenue_delta       = None
-                revenue_delta_pct   = None
-            else:
-                hist_avg_revenue    = float(prior["total_sales"].mean())
-                hist_avg_attendance = float(prior["attendance"].mean())
-                revenue_delta       = float(row["total_sales"]) - hist_avg_revenue
-                revenue_delta_pct   = (
-                    round(revenue_delta / hist_avg_revenue * 100, 1)
-                    if hist_avg_revenue else None
-                )
-
-            rows.append({
-                "date":               str(row["date"].date()),
-                "event_name":         row["event_name"],
-                "event_type":         row["event_type"],
-                "actual_revenue":     float(row["total_sales"]),
-                "actual_attendance":  int(row["attendance"]),
-                "hist_avg_revenue":   round(hist_avg_revenue)   if hist_avg_revenue   is not None else None,
-                "hist_avg_attendance": round(hist_avg_attendance) if hist_avg_attendance is not None else None,
-                "revenue_delta":      round(revenue_delta)      if revenue_delta      is not None else None,
-                "revenue_delta_pct":  revenue_delta_pct,
-                "hist_sample_size":   int(len(prior)),
-            })
-
-        return rows
-
-    # ------------------------------------------------------------------ #
-    # Step 8: ROI opportunity summary
+    # Step 7: ROI opportunity summary
     # ------------------------------------------------------------------ #
     def compute_roi_summary(self) -> dict:
         """Quantify the dollar gap between current performance and potential."""
@@ -469,7 +412,6 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         summary = self.summarize()
         trends = self.compute_trends()
         forecasts = self.compute_forecasts()
-        prev_week = self.compute_previous_week_vs_historical()
         roi = self.compute_roi_summary()
         recommendations = self.generate_recommendations(summary, trends)
 
@@ -484,7 +426,6 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
             "summary": summary,
             "trends": trends,
             "forecasts": forecasts,
-            "prev_week": prev_week,
             "roi": roi,
             "recommendations": recommendations,
             "report_path": report_path,
