@@ -515,37 +515,40 @@ with tab_events:
 </div>
 """, unsafe_allow_html=True)
 
-        # ── Forecast widget ──────────────────────────────────────────────
-        forecasts = results.get("forecasts", [])
-        if forecasts:
-            st.subheader("Next event forecasts")
-            st.caption("Projected performance based on historical averages per event type.")
+        # ── Previous week: actual vs historical average ──────────────────
+        prev_week = results.get("prev_week", [])
+        if prev_week:
+            st.subheader("Last week")
 
-            _TREND_LABEL = {"up": "↑ trending up", "down": "↓ trending down", "stable": "→ stable"}
-            _TREND_CLASS = {"up": "forecast-trend-up", "down": "forecast-trend-down", "stable": "forecast-trend-stable"}
+            _pw_rows = ""
+            for _ev in prev_week:
+                _name  = _ev["event_name"]
+                _arev  = _ev["actual_revenue"]
+                _aatt  = _ev["actual_attendance"]
+                _havg  = _ev["hist_avg_revenue"]
+                _dpct  = _ev["revenue_delta_pct"]
+                _nsamp = _ev["hist_sample_size"]
 
-            TYPE_DISPLAY = {
-                "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
-                "comedy": "Comedy Night", "tasting": "Wine / Spirits Tasting",
-                "open_mic": "Open Mic", "other": "Other",
-            }
+                if _havg is not None and _dpct is not None:
+                    _color = "#7ec99a" if _dpct >= 0 else "#c97a7a"
+                    _sign  = "+" if _dpct >= 0 else ""
+                    _vs    = (
+                        f'<span style="color:{_color};font-size:0.78rem;">'
+                        f'{_sign}{_dpct:.1f}% vs avg ${_havg:,}</span>'
+                        f'<span class="forecast-pts">{_nsamp} prior</span>'
+                    )
+                else:
+                    _vs = '<span class="forecast-pts">no prior data</span>'
 
-            rows_html = ""
-            for f in forecasts:
-                label     = TYPE_DISPLAY.get(f["event_type"], f["event_type"].replace("_", " ").title())
-                trend_cls = _TREND_CLASS[f["trend"]]
-                trend_lbl = _TREND_LABEL[f["trend"]]
-                pts_label = f"{f['data_points']} event{'s' if f['data_points'] != 1 else ''}"
-                rows_html += f"""
+                _pw_rows += f"""
 <div class="forecast-row">
-  <span class="forecast-type">{label}</span>
-  <span class="forecast-revenue">${f['projected_revenue']:,} <span style="color:#6a5060;font-size:0.75rem;">± ${f['revenue_std']:,}</span></span>
-  <span class="forecast-sub">~{f['projected_attendance']:.0f} guests &nbsp;·&nbsp; ${f['projected_avg_spend']:.2f}/guest</span>
-  <span class="{trend_cls}">{trend_lbl}</span>
-  <span class="forecast-pts">{pts_label}</span>
+  <span class="forecast-type" style="font-size:0.92rem;">{_name}</span>
+  <span class="forecast-revenue">${_arev:,.0f}</span>
+  <span class="forecast-sub">~{_aatt} guests</span>
+  {_vs}
 </div>"""
 
-            st.markdown(f'<div style="margin:0.5rem 0 1.5rem;">{rows_html}</div>', unsafe_allow_html=True)
+            st.markdown(f'<div style="margin:0.5rem 0 1.5rem;">{_pw_rows}</div>', unsafe_allow_html=True)
 
         st.subheader("Full recommendations")
         for rec in results["recommendations"]:
