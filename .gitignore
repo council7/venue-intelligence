@@ -13,3 +13,6 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Local dev SQLite database (auto-created and seeded on first run)
+data/venue.db
