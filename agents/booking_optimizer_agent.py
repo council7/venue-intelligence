@@ -65,6 +65,10 @@ _TYPE_DISPLAY = {
 }
 
 
+# Prime booking nights, used when probing untested (type, day) combinations.
+_PRIME_NIGHTS = ["Friday", "Saturday", "Sunday"]
+
+
 def _monday_of(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
@@ -146,6 +150,78 @@ class BookingOptimizerAgent:
         result = json.loads(raw.strip())
         return {w["week_start"]: w for w in result["weeks"]}
 
+    @staticmethod
+    def _matrix_block(matrix: dict) -> str:
+        """Render the day×type matrix: best night per format + day marginal."""
+        if not matrix:
+            return ""
+        lines = ["DAY x TYPE PERFORMANCE (historical averages):"]
+        best = sorted(
+            matrix.get("best_day_per_type", {}).items(),
+            key=lambda kv: kv[1]["avg_revenue"], reverse=True,
+        )
+        for etype, info in best:
+            flags = ""
+            if info["low_confidence"]:
+                flags += " [thin data - directional only]"
+            elif info["days_observed"] == 1:
+                flags += " [only ever run this night - day effect unconfirmed]"
+            spread = (
+                f", ~{info['day_spread_x']}x its weakest night"
+                if info.get("day_spread_x") and info["day_spread_x"] >= 1.5 else ""
+            )
+            lines.append(
+                f"  - {etype}: best on {info['best_day']} "
+                f"(${info['avg_revenue']:,}/event{spread}){flags}"
+            )
+        by_day = matrix.get("by_day", {})
+        if by_day:
+            lines.append(
+                "  Revenue by night (all formats): "
+                + ", ".join(
+                    f"{d} ${v['avg_revenue']:,} ({v['avg_occupancy_pct']:.0f}% occ)"
+                    for d, v in by_day.items()
+                )
+            )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _untested_block(context: dict) -> str:
+        """
+        Use forecast_slot to project high-value single-day formats onto prime
+        nights they've never run — the candidates for a de-confounding test.
+        """
+        matrix = context.get("day_type_matrix") or {}
+        best = matrix.get("best_day_per_type", {})
+        candidates = sorted(
+            [(t, i) for t, i in best.items()
+             if i["days_observed"] == 1 and not i["low_confidence"]],
+            key=lambda x: x[1]["avg_revenue"], reverse=True,
+        )
+        if not candidates:
+            return ""
+
+        # forecast_slot only reads .metrics, so bind it to the already-computed
+        # metrics table rather than re-running the whole agent.
+        from agents.event_intelligence_agent import EventIntelligenceAgent
+        eia = EventIntelligenceAgent()
+        eia.metrics = context["metrics"]
+
+        lines = [
+            "UNTESTED SLOTS (type/day never run together - candidates for ONE "
+            "de-confounding experiment):"
+        ]
+        for etype, info in candidates[:3]:
+            alt = next((d for d in _PRIME_NIGHTS if d != info["best_day"]), None)
+            if not alt:
+                continue
+            f = eia.forecast_slot(etype, alt)
+            lines.append(
+                f"  {etype} on {alt}: projected ${f['projected_revenue']:,} "
+                f"(basis={f['basis']}) - currently only run on {info['best_day']}"
+            )
+        return "\n".join(lines)
+
     def _build_prompt(self, empty_weeks: list[date], context: dict) -> str:
         weeks_block = "\n".join(
             f"  - {w.isoformat()}  "
@@ -159,9 +235,12 @@ class BookingOptimizerAgent:
 
         forecast_lines = "\n".join(
             f"  {f['event_type']:<12} proj ${f['projected_revenue']:>5,} ± ${f['revenue_std']:,}"
-            f"  {f['trend']} trend  {f['data_points']} occurrences"
+            f"  {f['trend']} trend  best night: {f.get('best_day', 'n/a')}"
+            f"  {f['data_points']} occurrences"
             for f in forecasts
         )
+        matrix_block   = self._matrix_block(context.get("day_type_matrix") or {})
+        untested_block = self._untested_block(context)
         rev_delta = (
             f"{trends['revenue_delta_pct']:+.1f}%" if trends.get("revenue_delta_pct") is not None
             else "no prior data"
@@ -178,6 +257,10 @@ HISTORICAL METRICS (all logged events):
 PER-TYPE REVENUE FORECASTS:
 {forecast_lines}
 
+{matrix_block}
+
+{untested_block}
+
 TRENDS — last 30d vs prior 30d:
   Revenue: ${trends.get('current_revenue', 0):,.0f} ({rev_delta})
   Avg spend/guest: ${trends.get('current_avg_spend', 0):.2f}
@@ -187,9 +270,16 @@ ROI CONTEXT:
   Spend gap: ${roi.get('spend_gap_per_guest', 0):.2f}/guest vs best type
 
 SCHEDULING RULES:
-  - 3–4 events per week; prioritise Friday and Saturday nights
+  - 3–4 events per week; Friday and Saturday are the strongest revenue nights
+  - Use the DAY x TYPE table to match each format to its best night. Do NOT
+    schedule a format on a night where its historical average is >30% below its
+    best night (e.g. live_music on Sunday)
+  - Confidence matters: treat [thin data] and [day effect unconfirmed] numbers
+    as weak priors, not certainties — don't over-fit to a single observation
   - Do not schedule the same event_type on back-to-back days
   - Balance high-revenue types (dj, tasting) with lower-overhead types (trivia, comedy)
+  - You MAY include at most ONE de-confounding experiment from UNTESTED SLOTS
+    across the whole horizon. If you do, set its key_factor to "experiment: ..."
   - key_factor must be ≤ 8 words explaining the primary selection reason
 
 Return ONLY a JSON object — no explanation, no markdown fences:
