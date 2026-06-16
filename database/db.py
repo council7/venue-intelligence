@@ -17,6 +17,7 @@ PUBLIC API (what the agents call):
 
 import os
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -142,6 +143,36 @@ CREATE TABLE IF NOT EXISTS daily_brief (
 )
 """
 
+# Per-date weather, summarized over the venue's EVENING window (the only hours a
+# night venue cares about — a rainy afternoon that clears by 8pm is irrelevant).
+# STAGE 1 SCOPE: this is a descriptive ANNOTATION only — no metric or forecast
+# depends on it. See get_weather() and the "Weather → forecast input" note in
+# CLAUDE.md for the Stage 2 upgrade path (feed weather into forecasts once cells
+# clear MIN_CELL_SAMPLE). is_forecast=1 marks a future/provisional row.
+_CREATE_WEATHER_SQLITE = """
+CREATE TABLE IF NOT EXISTS event_weather (
+    date         TEXT PRIMARY KEY,
+    temp_f       REAL,
+    precip_mm    REAL,
+    condition    TEXT,
+    wind_mph     REAL,
+    is_forecast  INTEGER DEFAULT 0,
+    fetched_at   TEXT DEFAULT (datetime('now'))
+)
+"""
+
+_CREATE_WEATHER_PG = """
+CREATE TABLE IF NOT EXISTS event_weather (
+    date         TEXT PRIMARY KEY,
+    temp_f       REAL,
+    precip_mm    REAL,
+    condition    TEXT,
+    wind_mph     REAL,
+    is_forecast  INTEGER DEFAULT 0,
+    fetched_at   TIMESTAMP DEFAULT now()
+)
+"""
+
 _CREATE_SQLITE = """
 CREATE TABLE IF NOT EXISTS events (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -222,6 +253,7 @@ def _init_sqlite() -> None:
         conn.execute(_CREATE_DAILY_REPORTS_SQLITE)
         conn.execute(_CREATE_SCHEDULED_SQLITE)
         conn.execute(_CREATE_DAILY_BRIEF_SQLITE)
+        conn.execute(_CREATE_WEATHER_SQLITE)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
             _seed_sqlite(conn)
@@ -255,6 +287,7 @@ def _init_pg() -> None:
             cur.execute(_CREATE_DAILY_REPORTS_PG)
             cur.execute(_CREATE_SCHEDULED_PG)
             cur.execute(_CREATE_DAILY_BRIEF_PG)
+            cur.execute(_CREATE_WEATHER_PG)
             cur.execute("SELECT COUNT(*) FROM events")
             count = cur.fetchone()[0]
         conn.commit()
@@ -666,3 +699,208 @@ def save_daily_brief(venue_date: str, brief: dict) -> None:
             conn.commit()
         finally:
             conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Weather (Open-Meteo) — evening-window summary, cached per date
+# ---------------------------------------------------------------------------
+# STAGE 1: descriptive annotation on past/recent event nights only. Best-effort
+# by design — every failure path returns None so the dashboard renders fine with
+# weather missing (same discipline as the PF sentinel). No API key required.
+#
+# STAGE 2 (future build — NOT wired up): once event volume clears MIN_CELL_SAMPLE
+# per (type, day, weather-bucket), feed temp/precip into compute_forecasts() /
+# forecast_slot() as a model input. Until then weather must NOT drive any metric
+# or projection — small samples make weather/season/holiday hopelessly confounded.
+# See CLAUDE.md → "Weather → forecast input (Stage 2)".
+
+# Fixed venue location: Downtown Durham, NC.
+VENUE_LAT = 35.9940
+VENUE_LON = -78.8986
+
+# The hours that actually matter to a night venue (local time). Weather is
+# averaged across this window, not over the whole calendar day.
+_WEATHER_EVENING_HOURS = {18, 19, 20, 21, 22, 23, 0, 1}
+
+# Forecast rows go stale (the forecast keeps changing); historical rows are
+# immutable once observed. Re-fetch a forecast row older than this many hours.
+_WEATHER_FORECAST_TTL_HOURS = 6
+_WEATHER_TIMEOUT_SECONDS = 3  # never let a slow API hang the dashboard
+
+# Minimal WMO weather-code → plain-English map (representative buckets).
+_WMO_CONDITIONS = {
+    0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast",
+    45: "Fog", 48: "Fog",
+    51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle",
+    61: "Light rain", 63: "Rain", 65: "Heavy rain",
+    66: "Freezing rain", 67: "Freezing rain",
+    71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains",
+    80: "Rain showers", 81: "Rain showers", 82: "Heavy showers",
+    85: "Snow showers", 86: "Snow showers",
+    95: "Thunderstorm", 96: "Thunderstorm", 99: "Thunderstorm",
+}
+
+
+def _weather_from_cache(date_str: str) -> dict | None:
+    """Return a cached weather row as a dict, or None if absent."""
+    df = _query(
+        f"SELECT date, temp_f, precip_mm, condition, wind_mph, is_forecast, "
+        f"fetched_at FROM event_weather WHERE date = '{date_str}'"
+    )
+    if df.empty:
+        return None
+    return df.iloc[0].to_dict()
+
+
+def _cache_is_fresh(row: dict) -> bool:
+    """Historical rows never expire; forecast rows expire after the TTL."""
+    if not int(row.get("is_forecast", 0) or 0):
+        return True
+    try:
+        fetched = pd.to_datetime(row["fetched_at"])
+        age_hours = (pd.Timestamp.now() - fetched).total_seconds() / 3600
+        return age_hours < _WEATHER_FORECAST_TTL_HOURS
+    except Exception:
+        return False
+
+
+def _save_weather(row: dict) -> None:
+    cols = ("date, temp_f, precip_mm, condition, wind_mph, is_forecast")
+    vals = (row["date"], row["temp_f"], row["precip_mm"],
+            row["condition"], row["wind_mph"], int(row["is_forecast"]))
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO event_weather ({cols}) "
+                    "VALUES (%s,%s,%s,%s,%s,%s) "
+                    "ON CONFLICT (date) DO UPDATE SET "
+                    "temp_f = EXCLUDED.temp_f, precip_mm = EXCLUDED.precip_mm, "
+                    "condition = EXCLUDED.condition, wind_mph = EXCLUDED.wind_mph, "
+                    "is_forecast = EXCLUDED.is_forecast, fetched_at = now()",
+                    vals,
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                f"INSERT OR REPLACE INTO event_weather "
+                f"({cols}, fetched_at) VALUES (?,?,?,?,?,?,datetime('now'))",
+                vals,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _fetch_weather(date_str: str, is_forecast: bool) -> dict | None:
+    """
+    Pull hourly weather for one date from Open-Meteo and collapse it to the
+    evening-window summary. Returns None on any network/parse failure — callers
+    treat weather as optional. No API key needed.
+    """
+    import json as _json
+    import urllib.request
+    from urllib.parse import urlencode
+
+    # The forecast endpoint serves recent past + future; the archive endpoint
+    # serves finalized history. Pick by recency of the requested date.
+    base = ("https://api.open-meteo.com/v1/forecast" if is_forecast
+            else "https://archive-api.open-meteo.com/v1/archive")
+    params = {
+        "latitude": VENUE_LAT,
+        "longitude": VENUE_LON,
+        "start_date": date_str,
+        "end_date": date_str,
+        "hourly": "temperature_2m,precipitation,weather_code,wind_speed_10m",
+        "temperature_unit": "fahrenheit",
+        "wind_speed_unit": "mph",
+        "timezone": "America/New_York",  # align with the venue-day clock
+    }
+    url = f"{base}?{urlencode(params)}"
+    # Use certifi's CA bundle explicitly. Some Python installs (notably python.org
+    # macOS builds) ship without root certs, which would otherwise fail every
+    # HTTPS call with CERTIFICATE_VERIFY_FAILED. certifi rides in via httpx.
+    try:
+        import ssl
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = None
+    try:
+        with urllib.request.urlopen(url, timeout=_WEATHER_TIMEOUT_SECONDS, context=ctx) as resp:
+            data = _json.loads(resp.read().decode("utf-8"))
+        hourly = data["hourly"]
+        times = hourly["time"]
+        temps = hourly["temperature_2m"]
+        precip = hourly["precipitation"]
+        codes = hourly["weather_code"]
+        winds = hourly["wind_speed_10m"]
+    except Exception:
+        return None
+
+    # Keep only the evening hours and drop any None readings.
+    rows = []
+    for i, t in enumerate(times):
+        hour = int(t[11:13])  # "YYYY-MM-DDTHH:MM"
+        if hour in _WEATHER_EVENING_HOURS and temps[i] is not None:
+            rows.append((temps[i], precip[i] or 0.0, codes[i], winds[i] or 0.0))
+    if not rows:
+        return None
+
+    avg_temp = round(sum(r[0] for r in rows) / len(rows), 1)
+    total_precip = round(sum(r[1] for r in rows), 2)
+    avg_wind = round(sum(r[3] for r in rows) / len(rows), 1)
+    # Headline condition = the code from the wettest evening hour (the night's
+    # most notable weather), falling back to the most common code if it's dry.
+    wettest = max(rows, key=lambda r: r[1])
+    code = wettest[2] if wettest[1] > 0 else max(
+        (r[2] for r in rows), key=[r[2] for r in rows].count
+    )
+    condition = _WMO_CONDITIONS.get(int(code), "Unknown")
+
+    return {
+        "date": date_str,
+        "temp_f": avg_temp,
+        "precip_mm": total_precip,
+        "condition": condition,
+        "wind_mph": avg_wind,
+        "is_forecast": 1 if is_forecast else 0,
+    }
+
+
+def get_weather(date_str: str) -> dict | None:
+    """
+    Evening-window weather summary for a single date (YYYY-MM-DD), cached in
+    event_weather. Returns a dict with temp_f / precip_mm / condition / wind_mph
+    / is_forecast, or None if unavailable (network down, future beyond forecast
+    horizon, no data). Lazy: fetches once per date, then serves from cache.
+    """
+    cached = _weather_from_cache(date_str)
+    if cached and _cache_is_fresh(cached):
+        return cached
+
+    try:
+        target = pd.to_datetime(date_str).date()
+        today = pd.Timestamp.now().date()
+    except Exception:
+        return cached  # malformed date — return stale cache if we have it
+
+    # Forecast endpoint covers recent past + the next ~16 days; older dates use
+    # the archive. is_forecast flags genuinely-future nights (provisional data).
+    is_forecast = target > today
+    use_forecast_endpoint = target >= today - timedelta(days=5)
+
+    fresh = _fetch_weather(date_str, use_forecast_endpoint)
+    fresh = fresh or _fetch_weather(date_str, not use_forecast_endpoint)  # retry other endpoint
+    if not fresh:
+        return cached  # keep any stale row rather than nothing
+    fresh["is_forecast"] = 1 if is_forecast else 0
+    _save_weather(fresh)
+    return fresh

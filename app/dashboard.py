@@ -701,11 +701,27 @@ with tab_events:
                 f'<div class="brief-insight"><div class="brief-insight-label">AI insight</div>{recap_insight}</div>'
                 if recap_insight else ""
             )
+            # Weather annotation (Stage 1: descriptive only, never a metric).
+            # Best-effort — omit silently if the weather fetch returned nothing.
+            _wx = recap.get("weather")
+            weather_html = ""
+            if _wx:
+                _rain = (
+                    f" · {_wx['precip_mm']:.0f}mm rain"
+                    if _wx.get("precip_mm", 0) and _wx["precip_mm"] >= 1 else ""
+                )
+                weather_html = (
+                    '<div style="font-family:\'Jost\',sans-serif;font-size:0.78rem;'
+                    'color:#9b7a84;margin-top:0.15rem;">'
+                    f"Evening weather: {_wx['condition']} · "
+                    f"{_wx['temp_f']:.0f}°F{_rain}</div>"
+                )
             st.markdown(f"""
 <div class="brief-card">
   <div class="brief-eyebrow">{when}</div>
   <div class="brief-title">{recap['event_name']}</div>
   <div class="brief-sub">{recap['date']} · {recap['day_of_week']} · {rtype}</div>
+  {weather_html}
   <div class="brief-stats">
     <div><div class="brief-stat-label">Revenue</div><div class="brief-stat-value">${recap['total_sales']:,}</div></div>
     <div><div class="brief-stat-label">Guests</div><div class="brief-stat-value">{recap['attendance']:,}</div></div>

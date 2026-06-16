@@ -29,9 +29,27 @@ as the production database. Local dev uses SQLite.
 - **Marketing Agent** (`agents/marketing_agent.py`) — uses Claude API to generate
   Instagram/social copy from Event Intelligence insights.
 - **Deployed to Streamlit Cloud** — live at share.streamlit.io.
+- **Weather annotation (Stage 1)** — `database/db.py:get_weather(date)` pulls an
+  evening-window (6pm–1am) summary from Open-Meteo (no API key), caches it in the
+  `event_weather` table, and the Event Intelligence recap shows it as a
+  descriptive label on the most recent event night. Best-effort: every failure
+  path returns `None` and the UI renders fine without it. **Nothing depends on
+  weather as a metric** — it does not feed any forecast yet (by design).
 
 ### Not Started Yet
 1. **Customer Flow Agent** — future; needs camera or manual headcount feed.
+2. **Weather → forecast input (Stage 2)** — promote weather from a display
+   annotation to a forecast feature. **Gating condition:** only once each
+   `(event_type, day_of_week, weather-bucket)` cell clears `MIN_CELL_SAMPLE`
+   (see `agents/event_intelligence_agent.py`). Below that floor, weather is
+   hopelessly confounded with season/holidays/paydays on this small dataset, so
+   feeding it in would manufacture spurious "rainy nights earn more" signals off
+   2–3 events. When the gate is met: backfill historical weather for past events,
+   add a coarse weather bucket (e.g. clear / rain / cold) as a dimension in
+   `compute_forecasts()` / `forecast_slot()`, and respect the same
+   tier-fallback + `low_confidence` discipline already used for type/day cells.
+   Forecast-horizon caveat: weather forecasts are only reliable ~7 days out, so
+   far-future scheduled events must fall back to the weather-agnostic projection.
 
 ---
 

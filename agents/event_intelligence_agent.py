@@ -33,6 +33,7 @@ from database.db import (
     load_sales,
     load_traffic,
     load_scheduled_events_in_range,
+    get_weather,
 )
 from reports.report_generator import save_markdown_report
 
@@ -529,8 +530,16 @@ class EventIntelligenceAgent:
             )
 
         nights_ago = int((today - last_date).days)
+
+        # STAGE 1 weather: a descriptive annotation only. Best-effort — get_weather
+        # returns None on any failure, and nothing here depends on it. (Stage 2:
+        # promote weather to a forecast input once samples clear MIN_CELL_SAMPLE;
+        # see CLAUDE.md → "Weather → forecast input".)
+        weather = get_weather(last_date.strftime("%Y-%m-%d"))
+
         return {
             "date":               last_date.strftime("%Y-%m-%d"),
+            "weather":            weather,
             "day_of_week":        row["day_of_week"],
             "event_name":         row["event_name"],
             "event_type":         row["event_type"],
