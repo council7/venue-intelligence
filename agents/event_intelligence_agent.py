@@ -30,6 +30,11 @@ import pandas as pd
 from database.db import load_events, load_sales, load_traffic
 from reports.report_generator import save_markdown_report
 
+# Below this many observations a (type, day) cell is shown but flagged as
+# directional only — the dataset is small and confounded (most event types
+# only ever run on one day), so single-event cells must not drive decisions.
+MIN_CELL_SAMPLE = 2
+
 
 class EventIntelligenceAgent:
     """Analyzes past events and produces metrics + recommendations."""
@@ -222,6 +227,19 @@ class EventIntelligenceAgent:
             else:
                 trend = "stable"
 
+            # Per-day breakdown: the same format can earn very differently by
+            # night (e.g. live_music on Friday vs Sunday). Surface the spread so
+            # consumers stop treating a type's average as day-agnostic.
+            day_breakdown = []
+            for day, dgroup in group.groupby("day_of_week"):
+                day_breakdown.append({
+                    "day_of_week": day,
+                    "n":           int(len(dgroup)),
+                    "avg_revenue": round(float(dgroup["total_sales"].mean())),
+                    "low_confidence": bool(len(dgroup) < MIN_CELL_SAMPLE),
+                })
+            day_breakdown.sort(key=lambda d: d["avg_revenue"], reverse=True)
+
             forecasts.append({
                 "event_type":       event_type,
                 "projected_revenue": round(proj_revenue),
@@ -230,6 +248,8 @@ class EventIntelligenceAgent:
                 "projected_avg_spend":  round(proj_spend, 2),
                 "trend":            trend,
                 "data_points":      int(len(group)),
+                "by_day":           day_breakdown,
+                "best_day":         day_breakdown[0]["day_of_week"],
             })
 
         return sorted(forecasts, key=lambda x: x["projected_revenue"], reverse=True)
@@ -280,14 +300,182 @@ class EventIntelligenceAgent:
         }
 
     # ------------------------------------------------------------------ #
-    # Step 7: Recommendations (Claude-powered, rule-based fallback)
+    # Step 8: Day-of-week × event-type matrix
     # ------------------------------------------------------------------ #
-    def _build_recommendations_prompt(self, summary: dict, trends: dict) -> str:
+    def compute_day_type_matrix(self) -> dict:
+        """
+        Cross-tabulate performance by (event_type, day_of_week).
+
+        Returns descriptive averages per cell with a sample count, plus
+        day/type marginals and a "best night per format" summary. Cells with
+        fewer than MIN_CELL_SAMPLE observations are flagged low_confidence —
+        the data is sparse and type/day are heavily confounded, so the honest
+        signal lives in (a) the day marginals and (b) the few formats with
+        multi-day coverage.
+        """
+        df = self.metrics.copy()
+
+        cells = []
+        for (etype, day), g in df.groupby(["event_type", "day_of_week"]):
+            n = len(g)
+            cells.append({
+                "event_type":        etype,
+                "day_of_week":       day,
+                "n":                 int(n),
+                "avg_revenue":       round(float(g["total_sales"].mean())),
+                "avg_occupancy_pct": round(float(g["occupancy_pct"].mean())),
+                "avg_spend":         round(float(g["avg_spend_per_guest"].mean()), 2),
+                "low_confidence":    bool(n < MIN_CELL_SAMPLE),
+            })
+        cells.sort(key=lambda c: c["avg_revenue"], reverse=True)
+
+        def _marginal(col: str) -> dict:
+            out = {}
+            for key, g in df.groupby(col):
+                out[key] = {
+                    "n":                 int(len(g)),
+                    "avg_revenue":       round(float(g["total_sales"].mean())),
+                    "avg_occupancy_pct": round(float(g["occupancy_pct"].mean())),
+                }
+            return out
+
+        by_day = dict(sorted(
+            _marginal("day_of_week").items(),
+            key=lambda kv: kv[1]["avg_revenue"], reverse=True,
+        ))
+        by_type = _marginal("event_type")
+
+        # Best night per format. Prefer cells that clear the sample floor; only
+        # fall back to thin cells if a type has no confident cell at all.
+        best_day_per_type = {}
+        for etype in by_type:
+            type_cells = [c for c in cells if c["event_type"] == etype]
+            confident = [c for c in type_cells if not c["low_confidence"]]
+            pool = confident or type_cells
+            best = max(pool, key=lambda c: c["avg_revenue"])
+            revs = [c["avg_revenue"] for c in type_cells]
+            # How much the best night beats the worst, when ≥2 days observed.
+            spread = (
+                round(max(revs) / min(revs), 1)
+                if len(revs) > 1 and min(revs) > 0 else None
+            )
+            best_day_per_type[etype] = {
+                "best_day":       best["day_of_week"],
+                "avg_revenue":    best["avg_revenue"],
+                "n":              best["n"],
+                "low_confidence": best["low_confidence"],
+                "days_observed":  len(type_cells),
+                "day_spread_x":   spread,
+            }
+
+        return {
+            "min_sample":        MIN_CELL_SAMPLE,
+            "cells":             cells,
+            "by_day":            by_day,
+            "by_type":           by_type,
+            "best_day_per_type": best_day_per_type,
+        }
+
+    # ------------------------------------------------------------------ #
+    # Step 9: Day-conditioned slot forecast (cascade)
+    # ------------------------------------------------------------------ #
+    def forecast_slot(self, event_type: str, day_of_week: str, window: int = 4) -> dict:
+        """
+        Project a specific (event_type, day_of_week) slot using a cascade:
+            type+day  →  type  →  day  →  overall
+        falling to the next tier whenever the current one has < MIN_CELL_SAMPLE
+        observations. Each tier is recency-weighted by a rolling window of the
+        most recent matching events. `basis` records which tier was used so
+        callers can communicate confidence honestly.
+        """
+        df = self.metrics.copy()
+        df["date"] = pd.to_datetime(df["date"])
+        df = df.sort_values("date")
+
+        def _project(subset: pd.DataFrame, basis: str, note: str | None = None) -> dict:
+            recent = subset.tail(window)
+            result = {
+                "event_type":           event_type,
+                "day_of_week":          day_of_week,
+                "projected_revenue":    round(float(recent["total_sales"].mean())),
+                "projected_attendance": round(float(recent["attendance"].mean())),
+                "projected_avg_spend":  round(float(recent["avg_spend_per_guest"].mean()), 2),
+                "revenue_std":          round(float(recent["total_sales"].std(ddof=0)))
+                                        if len(recent) > 1 else 0,
+                "basis":                basis,
+                "sample_size":          int(len(subset)),
+                "low_confidence":       bool(len(subset) < MIN_CELL_SAMPLE),
+            }
+            if note:
+                result["note"] = note
+            return result
+
+        exact = df[(df["event_type"] == event_type) & (df["day_of_week"] == day_of_week)]
+        if len(exact) >= MIN_CELL_SAMPLE:
+            return _project(exact, "type+day")
+
+        type_only = df[df["event_type"] == event_type]
+        if len(type_only) >= MIN_CELL_SAMPLE:
+            return _project(type_only, "type",
+                            f"thin {event_type}/{day_of_week} history; "
+                            f"using {event_type} average across days")
+
+        day_only = df[df["day_of_week"] == day_of_week]
+        if len(day_only) >= MIN_CELL_SAMPLE:
+            return _project(day_only, "day",
+                            f"thin {event_type} history; using {day_of_week} average")
+
+        return _project(df, "overall",
+                        "insufficient matching history; using overall average")
+
+    # ------------------------------------------------------------------ #
+    # Step 10: Recommendations (Claude-powered, rule-based fallback)
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _format_day_signal(matrix: dict | None) -> str:
+        """Render the day×type matrix as a compact prompt block."""
+        if not matrix:
+            return ""
+
+        lines = ["DAY-OF-WEEK SIGNAL (best night per format):"]
+        best = sorted(
+            matrix.get("best_day_per_type", {}).items(),
+            key=lambda kv: kv[1]["avg_revenue"], reverse=True,
+        )
+        for etype, info in best:
+            flag = " [directional, thin data]" if info["low_confidence"] else ""
+            spread = (
+                f", ~{info['day_spread_x']}x its weakest night"
+                if info.get("day_spread_x") and info["day_spread_x"] >= 1.5 else ""
+            )
+            lines.append(
+                f"  - {etype}: best on {info['best_day']} "
+                f"(${info['avg_revenue']:,}/event{spread}){flag}"
+            )
+
+        by_day = matrix.get("by_day", {})
+        if by_day:
+            day_str = ", ".join(
+                f"{d} ${v['avg_revenue']:,}" for d, v in by_day.items()
+            )
+            lines.append(f"  Revenue by night (all formats): {day_str}")
+        lines.append(
+            "  NOTE: most formats only ever ran on one night, so type and day "
+            "are confounded — only multi-day formats give a true day signal."
+        )
+        return "\n".join(lines)
+
+    def _build_recommendations_prompt(
+        self, summary: dict, trends: dict, day_type_matrix: dict | None = None
+    ) -> str:
         table = self.metrics.to_markdown(index=False)
+        day_signal = self._format_day_signal(day_type_matrix)
+        day_block = f"\n{day_signal}\n" if day_signal else ""
         return f"""You are a business analyst for a small bar/lounge (~100 capacity) in Downtown Durham, NC.
 
 METRICS (all events):
 {table}
+{day_block}
 
 SUMMARY:
 - Best event: {summary['best_event_name']} (${summary['best_event_sales']:,.0f} in sales, type: {summary['best_event_type']})
@@ -305,10 +493,15 @@ Generate exactly 5 specific, actionable recommendations the owner can act on thi
 Each recommendation should reference actual event names or numbers from the data above.
 Return a JSON array of exactly 5 strings. No keys, no explanation — only the array."""
 
-    def generate_recommendations(self, summary: dict, trends: dict | None = None) -> list[str]:
+    def generate_recommendations(
+        self,
+        summary: dict,
+        trends: dict | None = None,
+        day_type_matrix: dict | None = None,
+    ) -> list[str]:
         api_key = os.environ.get("ANTHROPIC_API_KEY")
         if not api_key:
-            return self._rule_based_recommendations(summary)
+            return self._rule_based_recommendations(summary, day_type_matrix)
 
         try:
             client = anthropic.Anthropic(api_key=api_key)
@@ -324,7 +517,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
                 "avg_spend_delta_pct": None,
                 "current_event_count": summary["event_count"],
                 "prior_event_count": 0,
-            })
+            }, day_type_matrix)
             message = client.messages.create(
                 model="claude-haiku-4-5-20251001",
                 max_tokens=600,
@@ -338,9 +531,11 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
                     raw = raw[4:]
             return json.loads(raw.strip())
         except Exception:
-            return self._rule_based_recommendations(summary)
+            return self._rule_based_recommendations(summary, day_type_matrix)
 
-    def _rule_based_recommendations(self, summary: dict) -> list[str]:
+    def _rule_based_recommendations(
+        self, summary: dict, day_type_matrix: dict | None = None
+    ) -> list[str]:
         """
         Translate the numbers into advice a non-technical owner can act on.
         These are simple rule-based insights — no AI/LLM needed yet, but this
@@ -392,6 +587,24 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
             f"of promo spend — your most efficient marketing. Study what worked."
         )
 
+        # 6) Day-of-week effect — only when a format ran on multiple nights, so
+        #    the signal isn't just type/day confounding.
+        if day_type_matrix:
+            spread_types = [
+                (etype, info)
+                for etype, info in day_type_matrix.get("best_day_per_type", {}).items()
+                if not info["low_confidence"]
+                and info.get("day_spread_x")
+                and info["day_spread_x"] >= 1.5
+            ]
+            if spread_types:
+                etype, info = max(spread_types, key=lambda x: x[1]["day_spread_x"])
+                recs.append(
+                    f"'{etype}' events earn about {info['day_spread_x']}x more on "
+                    f"{info['best_day']} (${info['avg_revenue']:,}/event) than on "
+                    f"their weakest night. Move them to {info['best_day']} where you can."
+                )
+
         return recs
 
     # ------------------------------------------------------------------ #
@@ -413,12 +626,13 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         trends = self.compute_trends()
         forecasts = self.compute_forecasts()
         roi = self.compute_roi_summary()
-        recommendations = self.generate_recommendations(summary, trends)
+        day_type_matrix = self.compute_day_type_matrix()
+        recommendations = self.generate_recommendations(summary, trends, day_type_matrix)
 
         report_path = None
         if write_report:
             report_path = save_markdown_report(
-                self.metrics, summary, recommendations
+                self.metrics, summary, recommendations, day_type_matrix
             )
 
         return {
@@ -427,6 +641,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
             "trends": trends,
             "forecasts": forecasts,
             "roi": roi,
+            "day_type_matrix": day_type_matrix,
             "recommendations": recommendations,
             "report_path": report_path,
         }
