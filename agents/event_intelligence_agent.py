@@ -27,7 +27,13 @@ from datetime import date, timedelta
 import anthropic
 import pandas as pd
 
-from database.db import load_events, load_sales, load_traffic
+from common import PF
+from database.db import (
+    load_events,
+    load_sales,
+    load_traffic,
+    load_scheduled_events_in_range,
+)
 from reports.report_generator import save_markdown_report
 
 # Below this many observations a (type, day) cell is shown but flagged as
@@ -141,19 +147,29 @@ class EventIntelligenceAgent:
         }
 
     # ------------------------------------------------------------------ #
-    # Step 5: 30-day vs prior-30-day trend deltas
+    # Step 5: This-month-to-date vs prior-month trend deltas
     # ------------------------------------------------------------------ #
-    def compute_trends(self, window_days: int = 30) -> dict:
-        """Compare the current window to the prior window on key metrics."""
+    def compute_trends(self) -> dict:
+        """
+        Compare this month-to-date against the SAME day-range of the prior month
+        (pace-adjusted), rather than a rolling 30-day window. Comparing a partial
+        month to a full one would be apples-to-oranges, so the prior window is
+        the prior month from the 1st through the same elapsed day count (capped
+        at the prior month's last day).
+        """
         df = self.metrics.copy()
         df["date"] = pd.to_datetime(df["date"])
 
-        today = date.today()
-        current_start = pd.Timestamp(today - timedelta(days=window_days))
-        prior_start = pd.Timestamp(today - timedelta(days=window_days * 2))
+        today = pd.Timestamp(date.today())
+        current_start = today.replace(day=1)
+        span = today - current_start  # days elapsed this month
 
-        current = df[df["date"] >= current_start]
-        prior = df[(df["date"] >= prior_start) & (df["date"] < current_start)]
+        prior_month_end = current_start - pd.Timedelta(days=1)
+        prior_start = prior_month_end.replace(day=1)
+        prior_end = min(prior_start + span, prior_month_end)
+
+        current = df[(df["date"] >= current_start) & (df["date"] <= today)]
+        prior = df[(df["date"] >= prior_start) & (df["date"] <= prior_end)]
 
         def _delta(curr_val, prior_val) -> float | None:
             if prior_val == 0:
@@ -174,7 +190,9 @@ class EventIntelligenceAgent:
         )
 
         return {
-            "window_days": window_days,
+            "basis": "month_to_date",
+            "period_label": f"{current_start.strftime('%b %-d')} – {today.strftime('%b %-d')}",
+            "prior_period_label": f"{prior_start.strftime('%b %-d')} – {prior_end.strftime('%b %-d')}",
             "current_revenue": curr_revenue,
             "prior_revenue": prior_revenue,
             "revenue_delta_pct": _delta(curr_revenue, prior_revenue),
@@ -429,6 +447,164 @@ class EventIntelligenceAgent:
                         "insufficient matching history; using overall average")
 
     # ------------------------------------------------------------------ #
+    # Step 9b: Last-night recap (most recent event night)
+    # ------------------------------------------------------------------ #
+    def _slot_projection(self, df: pd.DataFrame, event_type: str,
+                         day_of_week: str, window: int = 4) -> dict | None:
+        """
+        Recency-weighted projection for a (type, day) slot computed from an
+        arbitrary metrics subset, using the same type+day → type → day → overall
+        cascade as forecast_slot. Pass a date-filtered df to keep it leak-free
+        (e.g. excluding the event being scored). Returns None if df is empty.
+        """
+        if df.empty:
+            return None
+        df = df.sort_values("date")
+
+        def _project(subset: pd.DataFrame, basis: str) -> dict:
+            recent = subset.tail(window)
+            return {
+                "projected_revenue":    round(float(recent["total_sales"].mean())),
+                "projected_attendance": round(float(recent["attendance"].mean())),
+                "projected_avg_spend":  round(float(recent["avg_spend_per_guest"].mean()), 2),
+                "basis":                basis,
+                "low_confidence":       bool(len(subset) < MIN_CELL_SAMPLE),
+            }
+
+        exact = df[(df["event_type"] == event_type) & (df["day_of_week"] == day_of_week)]
+        if len(exact) >= MIN_CELL_SAMPLE:
+            return _project(exact, "type+day")
+        type_only = df[df["event_type"] == event_type]
+        if len(type_only) >= MIN_CELL_SAMPLE:
+            return _project(type_only, "type")
+        day_only = df[df["day_of_week"] == day_of_week]
+        if len(day_only) >= MIN_CELL_SAMPLE:
+            return _project(day_only, "day")
+        return _project(df, "overall")
+
+    def compute_recap(self) -> dict | None:
+        """
+        Summarize the most recent event night. Returns the headline event for
+        that night plus:
+          - how it compares to that event TYPE's historical average, and
+          - forecast error vs a leak-free pre-event projection (the forecast we
+            would have made the day before, excluding the event itself).
+        Peak occupancy TIME is a Planned Feature (needs the Customer Flow feed),
+        so it is returned as the PF sentinel rather than fabricated.
+        """
+        df = self.metrics.copy()
+        df["date"] = pd.to_datetime(df["date"])
+        today = pd.Timestamp(date.today())
+
+        past = df[df["date"] < today]
+        if past.empty:
+            return None
+
+        last_date = past["date"].max()
+        night = past[past["date"] == last_date]
+        # Headline = the top-earning event of that night.
+        row = night.loc[night["total_sales"].idxmax()]
+
+        actual_rev   = float(row["total_sales"])
+        actual_att   = int(row["attendance"])
+        actual_spend = float(row["avg_spend_per_guest"]) if pd.notna(row["avg_spend_per_guest"]) else 0.0
+
+        # Trend vs this TYPE's historical average (all other events of the type).
+        type_hist = past[(past["event_type"] == row["event_type"]) & (past["date"] < last_date)]
+        type_avg_rev = float(type_hist["total_sales"].mean()) if not type_hist.empty else None
+        trend_vs_type_pct = (
+            round((actual_rev - type_avg_rev) / type_avg_rev * 100, 1)
+            if type_avg_rev else None
+        )
+
+        # Forecast error vs a leak-free projection (events strictly before this night).
+        pre = past[past["date"] < last_date]
+        proj = self._slot_projection(pre, row["event_type"], row["day_of_week"])
+        forecast_error_pct = None
+        projected_revenue = None
+        if proj and proj["projected_revenue"]:
+            projected_revenue = proj["projected_revenue"]
+            forecast_error_pct = round(
+                (actual_rev - projected_revenue) / projected_revenue * 100, 1
+            )
+
+        nights_ago = int((today - last_date).days)
+        return {
+            "date":               last_date.strftime("%Y-%m-%d"),
+            "day_of_week":        row["day_of_week"],
+            "event_name":         row["event_name"],
+            "event_type":         row["event_type"],
+            "is_last_night":      nights_ago == 1,
+            "nights_ago":         nights_ago,
+            "n_events_that_night": int(len(night)),
+            "attendance":         actual_att,
+            "total_sales":        round(actual_rev),
+            "avg_spend_per_guest": round(actual_spend, 2),
+            "peak_occupancy":     int(row["peak_occupancy"]) if pd.notna(row["peak_occupancy"]) else 0,
+            "occupancy_pct":      float(row["occupancy_pct"]) if pd.notna(row["occupancy_pct"]) else 0.0,
+            "peak_occupancy_time": PF,  # awaiting Customer Flow feed
+            "type_avg_revenue":   round(type_avg_rev) if type_avg_rev else None,
+            "trend_vs_type_pct":  trend_vs_type_pct,
+            "projected_revenue":  projected_revenue,
+            "forecast_error_pct": forecast_error_pct,
+            "forecast_basis":     proj["basis"] if proj else None,
+        }
+
+    # ------------------------------------------------------------------ #
+    # Step 9c: Upcoming scheduled events with forecast target goals
+    # ------------------------------------------------------------------ #
+    def compute_next_scheduled(self, horizon_days: int = 14) -> dict:
+        """
+        Read planned events from the scheduled_events table for the window
+        [today, today+horizon] and attach forecast "target goals" (projected
+        attendance / revenue / avg spend) for each from full history.
+
+        Returns:
+          {
+            "next_night":      earliest upcoming scheduled event (or None),
+            "week_scheduled":  events from today through the end of this week,
+            "upcoming":        all scheduled events in the horizon,
+            "source":          "scheduled" | "none",
+          }
+        The dashboard supplies the Booking Optimizer fallback when source=="none".
+        """
+        today = date.today()
+        end = today + timedelta(days=horizon_days)
+        sched = load_scheduled_events_in_range(today.isoformat(), end.isoformat())
+
+        # End of this calendar week (Sunday), to scope "current week".
+        week_end = today + timedelta(days=(6 - today.weekday()))
+
+        full = self.metrics.copy()
+        full["date"] = pd.to_datetime(full["date"])
+
+        upcoming: list[dict] = []
+        for _, r in sched.iterrows():
+            proj = self._slot_projection(full, r["event_type"], r["day_of_week"]) or {}
+            upcoming.append({
+                "date":         r["date"],
+                "event_name":   r["event_name"],
+                "event_type":   r["event_type"],
+                "day_of_week":  r["day_of_week"],
+                "source":       r.get("source", "manual"),
+                # Targets: prefer the stored projection, else the live forecast.
+                "target_revenue":    int(r["projected_revenue"]) or proj.get("projected_revenue"),
+                "target_attendance": int(r["projected_attendance"]) or proj.get("projected_attendance"),
+                "target_avg_spend":  float(r["projected_avg_spend"]) or proj.get("projected_avg_spend"),
+                "forecast_basis":    proj.get("basis"),
+            })
+
+        upcoming.sort(key=lambda e: e["date"])
+        week_scheduled = [e for e in upcoming if e["date"] <= week_end.isoformat()]
+
+        return {
+            "next_night":     upcoming[0] if upcoming else None,
+            "week_scheduled": week_scheduled,
+            "upcoming":       upcoming,
+            "source":         "scheduled" if upcoming else "none",
+        }
+
+    # ------------------------------------------------------------------ #
     # Step 10: Recommendations (Claude-powered, rule-based fallback)
     # ------------------------------------------------------------------ #
     @staticmethod
@@ -483,7 +659,7 @@ SUMMARY:
 - Total attendance: {summary['total_attendance']:,} guests across {summary['event_count']} events
 - Overall avg spend per guest: ${summary['avg_spend_per_guest']:.2f}
 
-TREND (last {trends['window_days']}d vs prior {trends['window_days']}d):
+TREND (this month {trends.get('period_label', 'MTD')} vs prior month {trends.get('prior_period_label', '')}):
 - Revenue: ${trends['current_revenue']:,.0f} ({f"{trends['revenue_delta_pct']:+.1f}%" if trends['revenue_delta_pct'] is not None else 'no prior data'})
 - Attendance: {trends['current_attendance']:,} ({f"{trends['attendance_delta_pct']:+.1f}%" if trends['attendance_delta_pct'] is not None else 'no prior data'})
 - Avg spend: ${trends['current_avg_spend']:.2f} ({f"{trends['avg_spend_delta_pct']:+.1f}%" if trends['avg_spend_delta_pct'] is not None else 'no prior data'})
@@ -506,7 +682,8 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         try:
             client = anthropic.Anthropic(api_key=api_key)
             prompt = self._build_recommendations_prompt(summary, trends or {
-                "window_days": 30,
+                "period_label": "month-to-date",
+                "prior_period_label": "prior month",
                 "current_revenue": summary["total_sales"],
                 "prior_revenue": 0,
                 "revenue_delta_pct": None,
@@ -610,15 +787,14 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
     # ------------------------------------------------------------------ #
     # Orchestrator: run the whole pipeline
     # ------------------------------------------------------------------ #
-    def run(self, write_report: bool = True) -> dict:
+    def run(self, write_report: bool = True, generate_ai: bool = True) -> dict:
         """
-        Run every step in order and return a results bundle:
-            {
-              "metrics": DataFrame,   # for the dashboard table
-              "summary": dict,        # headline numbers
-              "recommendations": list[str],
-              "report_path": Path | None,
-            }
+        Run every step in order and return a results bundle.
+
+        `generate_ai` controls whether the per-event recommendation Claude call
+        runs here. The dashboard sets it False and routes all AI through the
+        once-per-day DailyBriefAgent instead; the CLI leaves it True. When False,
+        `recommendations` is an empty list (the brief fills it in).
         """
         self.load_data()
         self.compute_metrics()
@@ -627,7 +803,13 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         forecasts = self.compute_forecasts()
         roi = self.compute_roi_summary()
         day_type_matrix = self.compute_day_type_matrix()
-        recommendations = self.generate_recommendations(summary, trends, day_type_matrix)
+        recap = self.compute_recap()
+        next_scheduled = self.compute_next_scheduled()
+
+        recommendations = (
+            self.generate_recommendations(summary, trends, day_type_matrix)
+            if generate_ai else []
+        )
 
         report_path = None
         if write_report:
@@ -642,6 +824,8 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
             "forecasts": forecasts,
             "roi": roi,
             "day_type_matrix": day_type_matrix,
+            "recap": recap,
+            "next_scheduled": next_scheduled,
             "recommendations": recommendations,
             "report_path": report_path,
         }

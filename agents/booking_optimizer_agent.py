@@ -261,7 +261,7 @@ PER-TYPE REVENUE FORECASTS:
 
 {untested_block}
 
-TRENDS — last 30d vs prior 30d:
+TRENDS — this month ({trends.get('period_label', 'MTD')}) vs prior month ({trends.get('prior_period_label', '')}):
   Revenue: ${trends.get('current_revenue', 0):,.0f} ({rev_delta})
   Avg spend/guest: ${trends.get('current_avg_spend', 0):.2f}
 

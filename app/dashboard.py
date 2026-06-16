@@ -10,7 +10,7 @@ RUN WITH:
 import json
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 # Make project-root imports work regardless of which directory Streamlit runs from.
@@ -18,14 +18,22 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+import pandas as pd
 import streamlit as st
 
 from agents.event_intelligence_agent import EventIntelligenceAgent
+from agents.daily_brief_agent import DailyBriefAgent
 from agents.customer_flow_agent import CustomerFlowAgent
 from agents.marketing_agent import MarketingAgent
 from agents.daily_report_agent import DailyReportAgent
-from agents.booking_optimizer_agent import BookingOptimizerAgent
-from database.db import insert_event, load_daily_reports, load_latest_daily_report
+from agents.booking_optimizer_agent import BookingOptimizerAgent, _upcoming_mondays
+from common import pf_html, pf_badge_html, PF_LEGEND
+from database.db import (
+    insert_event,
+    load_daily_reports,
+    load_latest_daily_report,
+    load_optimizer_weeks,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +260,81 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
     border-bottom: 1px solid rgba(201,107,126,0.08);
 }
 
+/* ── Recap / Next-night cards ──────────────────────────────── */
+.brief-card {
+    background: linear-gradient(135deg, rgba(125,58,84,0.16) 0%, rgba(201,107,126,0.08) 100%);
+    border: 1px solid rgba(201,107,126,0.30);
+    border-radius: 12px;
+    padding: 1.2rem 1.6rem;
+    margin: 0.6rem 0 1rem;
+}
+.brief-eyebrow {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.66rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #9b6e7a;
+    margin-bottom: 0.35rem;
+}
+.brief-title {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 1.7rem;
+    font-weight: 400;
+    color: #f0d8de;
+    line-height: 1.1;
+    margin-bottom: 0.1rem;
+}
+.brief-sub {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.78rem;
+    color: #b8a0aa;
+    margin-bottom: 0.9rem;
+}
+.brief-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.6rem;
+    margin: 0.6rem 0 0.9rem;
+}
+.brief-stat-label {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.62rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #9b7a84;
+}
+.brief-stat-value {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 1.45rem;
+    color: #f0d8de;
+}
+.brief-delta-pos { color: #7ec99a; font-size: 0.78rem; font-family:'Jost',sans-serif; }
+.brief-delta-neg { color: #c97a7a; font-size: 0.78rem; font-family:'Jost',sans-serif; }
+.brief-insight {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.9rem;
+    color: #e0ccd2;
+    line-height: 1.55;
+    border-top: 1px solid rgba(201,107,126,0.15);
+    padding-top: 0.7rem;
+    margin-top: 0.3rem;
+}
+.brief-insight-label {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.62rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #9b6e7a;
+    margin-bottom: 0.3rem;
+}
+.pf-legend {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.64rem;
+    color: #7a5a64;
+    letter-spacing: 0.06em;
+    margin-top: 0.4rem;
+}
+
 /* ── Forecast widget ───────────────────────────────────────── */
 .forecast-row {
     display: flex;
@@ -384,6 +467,112 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
     color: #c97a7a;
     min-width: 70px;
 }
+
+/* ── Optimizer calendar view ───────────────────────────────── */
+.cal-weekday-row, .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px;
+}
+.cal-weekday-row { margin: 0.2rem 0 0.5rem; }
+.cal-weekday {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.6rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #8a6e78;
+    text-align: center;
+    padding-bottom: 0.2rem;
+}
+.cal-grid { margin-top: 0.5rem; }
+.cal-cell {
+    min-height: 84px;
+    border: 1px solid rgba(201,107,126,0.10);
+    border-radius: 8px;
+    padding: 5px 6px;
+    background: rgba(201,107,126,0.025);
+    position: relative;
+}
+.cal-cell-empty { background: transparent; border-style: dashed; border-color: rgba(201,107,126,0.07); }
+.cal-daynum {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.6rem;
+    color: #7a5a64;
+}
+.cal-event {
+    margin-top: 5px;
+    border-radius: 6px;
+    padding: 5px 7px;
+    background: linear-gradient(135deg, rgba(125,58,84,0.30) 0%, rgba(201,107,126,0.16) 100%);
+    border: 1px solid rgba(201,107,126,0.30);
+    position: relative;
+    cursor: help;
+}
+.cal-event:hover { border-color: rgba(201,107,126,0.7); }
+.cal-ev-name {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 0.85rem;
+    color: #f0d8de;
+    line-height: 1.1;
+}
+.cal-ev-rev {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.66rem;
+    color: #c9a0aa;
+    margin-top: 1px;
+}
+.cal-ev-actual-pos { font-family:'Jost',sans-serif; font-size:0.62rem; color:#7ec99a; margin-top:2px; }
+.cal-ev-actual-neg { font-family:'Jost',sans-serif; font-size:0.62rem; color:#c97a7a; margin-top:2px; }
+.cal-exp {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.56rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #d2a0b0;
+    margin-top: 2px;
+}
+/* Hover tooltip */
+.cal-tip {
+    display: none;
+    position: absolute;
+    z-index: 60;
+    left: 0;
+    top: calc(100% + 5px);
+    width: 220px;
+    background: #1a1016;
+    border: 1px solid rgba(201,107,126,0.55);
+    border-radius: 9px;
+    padding: 0.7rem 0.8rem;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.55);
+}
+.cal-event:hover .cal-tip { display: block; }
+.cal-tip-title {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 1.05rem;
+    color: #f0d8de;
+    margin-bottom: 0.1rem;
+}
+.cal-tip-date {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.66rem;
+    color: #9b7a84;
+    margin-bottom: 0.5rem;
+}
+.cal-tip-row {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.74rem;
+    color: #e0ccd2;
+    line-height: 1.5;
+    padding: 0.15rem 0;
+}
+.cal-tip-label {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.58rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #9b6e7a;
+    margin-top: 0.4rem;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -401,10 +590,34 @@ st.caption(f"Data source: {_data_source}")
 # ---------------------------------------------------------------------------
 # Cached agent run — ttl=300 auto-refreshes every 5 minutes.
 # Call run_event_agent.clear() after a form submit to force an immediate refresh.
+#
+# Metric computation (EventIntelligenceAgent) is cheap and refreshes whenever a
+# new event is logged. The AI prose is routed through DailyBriefAgent, which is
+# itself persisted per venue-day (3am-ET reset) — so clearing this 5-minute
+# cache re-reads the metrics but reuses the stored brief, keeping Claude usage
+# to one call per venue-day.
 # ---------------------------------------------------------------------------
 @st.cache_data(ttl=300)
 def run_event_agent() -> dict:
-    return EventIntelligenceAgent().run(write_report=True)
+    context = EventIntelligenceAgent().run(write_report=True, generate_ai=False)
+    return DailyBriefAgent().run(context=context)
+
+
+def _optimizer_next_night(today) -> dict | None:
+    """
+    Fallback for the 'next night' section when nothing is in scheduled_events:
+    the earliest upcoming event from the Booking Optimizer's *cached* schedule.
+    Reads stored schedules only — never triggers a new Opus call from this tab.
+    """
+    cached = load_optimizer_weeks([str(w) for w in _upcoming_mondays()])
+    cands = [
+        ev
+        for sched in cached.values()
+        for ev in sched.get("events", [])
+        if ev.get("date", "") >= today.isoformat()
+    ]
+    cands.sort(key=lambda e: e["date"])
+    return cands[0] if cands else None
 
 
 # ---------------------------------------------------------------------------
@@ -420,33 +633,154 @@ with tab_events:
     metrics = results["metrics"]
 
     # ⚠ TESTING PHASE — remove this block before final deployment ⚠
-    # Checks for synthetic [TEST] events inserted by data/test_phase_seed.py.
-    # Run `python data/test_phase_seed.py --purge` to remove all test data.
-    if not metrics.empty and metrics["event_name"].str.startswith("[TEST]").any():
-        test_count = metrics["event_name"].str.startswith("[TEST]").sum()
-        st.warning(
-            f"**Testing phase active** — {test_count} synthetic test event(s) are included "
-            "in this data. Run `python data/test_phase_seed.py --purge` and remove this "
-            "banner before final deployment.",
-            icon="⚠️",
-        )
+    # Checks for synthetic test events inserted by the seed scripts:
+    #   [TEST] → data/test_phase_seed.py      ([TEST] --purge)
+    #   [TT]   → data/tt_phase_seed.py        (4-month trend/forecast dataset)
+    # Run each script's --purge to remove its rows before final deployment.
+    if not metrics.empty:
+        _test_prefixes = {"[TEST]": "test_phase_seed", "[TT]": "tt_phase_seed"}
+        _present = {
+            p: int(metrics["event_name"].str.startswith(p).sum())
+            for p in _test_prefixes
+            if metrics["event_name"].str.startswith(p).any()
+        }
+        if _present:
+            _total = sum(_present.values())
+            _purge_cmds = " ".join(
+                f"`python data/{_test_prefixes[p]}.py --purge`" for p in _present
+            )
+            _breakdown = ", ".join(f"{n} {p}" for p, n in _present.items())
+            st.warning(
+                f"**Testing phase active** — {_total} synthetic test event(s) "
+                f"({_breakdown}) are included in this data. Run {_purge_cmds} and "
+                "remove this banner before final deployment.",
+                icon="⚠️",
+            )
 
     if metrics.empty:
         st.info("No events logged yet. Use the **Log Event** tab to add your first event.")
     else:
         summary = results["summary"]
         trends = results.get("trends", {})
-        W = trends.get("window_days", 30)
+        period = trends.get("period_label", "This month")
+
+        TYPE_DISPLAY = {
+            "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
+            "comedy": "Comedy Night", "tasting": "Wine / Spirits Tasting",
+            "open_mic": "Open Mic", "other": "Other",
+        }
 
         def _fmt_delta(pct):
             return f"{pct:+.1f}%" if pct is not None else None
 
-        st.subheader(f"Last {W} days")
+        def _delta_span(pct, suffix):
+            if pct is None:
+                return ""
+            cls = "brief-delta-pos" if pct >= 0 else "brief-delta-neg"
+            return f'<span class="{cls}">{pct:+.1f}% {suffix}</span>'
+
+        _show_pf_legend = False  # set True whenever a PF badge is rendered
+
+        # ── Last-night recap (featured first) ────────────────────────────
+        recap = results.get("recap")
+        if recap:
+            _show_pf_legend = True
+            when = (
+                "Last night" if recap["is_last_night"]
+                else f"Most recent event night · {recap['nights_ago']} days ago"
+            )
+            rtype = TYPE_DISPLAY.get(recap["event_type"], recap["event_type"].replace("_", " ").title())
+            perf_bits = " &nbsp;·&nbsp; ".join(
+                b for b in [
+                    _delta_span(recap.get("trend_vs_type_pct"), f"vs {rtype} avg"),
+                    _delta_span(recap.get("forecast_error_pct"), "vs forecast"),
+                ] if b
+            )
+            recap_insight = results.get("recap_insight")
+            insight_html = (
+                f'<div class="brief-insight"><div class="brief-insight-label">AI insight</div>{recap_insight}</div>'
+                if recap_insight else ""
+            )
+            st.markdown(f"""
+<div class="brief-card">
+  <div class="brief-eyebrow">{when}</div>
+  <div class="brief-title">{recap['event_name']}</div>
+  <div class="brief-sub">{recap['date']} · {recap['day_of_week']} · {rtype}</div>
+  <div class="brief-stats">
+    <div><div class="brief-stat-label">Revenue</div><div class="brief-stat-value">${recap['total_sales']:,}</div></div>
+    <div><div class="brief-stat-label">Guests</div><div class="brief-stat-value">{recap['attendance']:,}</div></div>
+    <div><div class="brief-stat-label">Avg spend</div><div class="brief-stat-value">${recap['avg_spend_per_guest']:.2f}</div></div>
+    <div><div class="brief-stat-label">Occupancy</div><div class="brief-stat-value">{recap['occupancy_pct']:.0f}%</div></div>
+    <div><div class="brief-stat-label">Peak time</div><div class="brief-stat-value">{pf_badge_html()}</div></div>
+  </div>
+  <div style="font-family:'Jost',sans-serif;font-size:0.82rem;color:#c9a0aa;">{perf_bits}</div>
+  {insight_html}
+</div>
+""", unsafe_allow_html=True)
+
+        # ── Next applicable night ────────────────────────────────────────
+        _ns = results.get("next_scheduled", {}) or {}
+        _next = _ns.get("next_night")
+        _next_src = "scheduled"
+        if not _next:
+            _fallback = _optimizer_next_night(date.today())
+            if _fallback:
+                _next = {
+                    "date":              _fallback["date"],
+                    "day_of_week":       _fallback.get("day_of_week", ""),
+                    "event_type":        _fallback["event_type"],
+                    "event_name":        _fallback.get("display_name")
+                                         or TYPE_DISPLAY.get(_fallback["event_type"], _fallback["event_type"]),
+                    "target_revenue":    _fallback.get("projected_revenue"),
+                    "target_attendance": None,
+                    "target_avg_spend":  None,
+                }
+                _next_src = "optimizer"
+
+        if _next:
+            _show_pf_legend = True
+            ntype = TYPE_DISPLAY.get(_next["event_type"], _next["event_type"].replace("_", " ").title())
+            src_note = (
+                "Scheduled" if _next_src == "scheduled"
+                else "Optimizer suggestion (none scheduled yet)"
+            )
+            tr = _next.get("target_revenue")
+            ta = _next.get("target_attendance")
+            ts = _next.get("target_avg_spend")
+            targets = "".join([
+                f'<div><div class="brief-stat-label">Target revenue</div><div class="brief-stat-value">${tr:,}</div></div>' if tr else "",
+                f'<div><div class="brief-stat-label">Target guests</div><div class="brief-stat-value">~{ta}</div></div>' if ta else "",
+                f'<div><div class="brief-stat-label">Target spend</div><div class="brief-stat-value">${ts:.2f}</div></div>' if ts else "",
+                f'<div><div class="brief-stat-label">Peak time</div><div class="brief-stat-value">{pf_badge_html()}</div></div>',
+            ])
+            next_insight = results.get("next_insight")
+            n_insight_html = (
+                f'<div class="brief-insight"><div class="brief-insight-label">AI suggestion</div>{next_insight}</div>'
+                if next_insight else ""
+            )
+            st.markdown(f"""
+<div class="brief-card">
+  <div class="brief-eyebrow">Up next · {src_note}</div>
+  <div class="brief-title">{_next['event_name']}</div>
+  <div class="brief-sub">{_next['date']} · {_next['day_of_week']} · {ntype} &nbsp;·&nbsp; targets shown as goals</div>
+  <div class="brief-stats">{targets}</div>
+  {n_insight_html}
+</div>
+""", unsafe_allow_html=True)
+        else:
+            st.info(
+                "No upcoming events scheduled. Add them via **Log Event** "
+                "(scheduling upload is a planned feature), or open the **Optimizer** "
+                "tab for AI-suggested nights."
+            )
+
+        # ── This month vs prior month ────────────────────────────────────
+        st.subheader(f"This month · {period}")
         c1, c2, c3, c4 = st.columns(4)
         c1.metric(
             "Events",
             trends.get("current_event_count", summary["event_count"]),
-            delta=f"{trends.get('current_event_count', 0) - trends.get('prior_event_count', 0):+d} vs prior {W}d"
+            delta=f"{trends.get('current_event_count', 0) - trends.get('prior_event_count', 0):+d} vs prior month"
             if trends.get("prior_event_count") else None,
         )
         c2.metric(
@@ -464,6 +798,7 @@ with tab_events:
             f"${trends.get('current_avg_spend', summary['avg_spend_per_guest']):.2f}",
             delta=_fmt_delta(trends.get("avg_spend_delta_pct")),
         )
+        st.caption(f"Compared against the same dates last month ({trends.get('prior_period_label', '')}).")
 
         c5, c6 = st.columns(2)
         c5.success(
@@ -515,28 +850,70 @@ with tab_events:
 </div>
 """, unsafe_allow_html=True)
 
-        # ── Forecast widget ──────────────────────────────────────────────
+        # ── This week's scheduled events ─────────────────────────────────
+        st.subheader("This week's schedule")
+        _week = list(_ns.get("week_scheduled") or [])
+        _week_src = "scheduled"
+        if not _week:
+            _today = date.today()
+            _week_end = _today + timedelta(days=(6 - _today.weekday()))
+            _cached = load_optimizer_weeks([str(w) for w in _upcoming_mondays()])
+            _week = sorted(
+                (
+                    {
+                        "date":              ev["date"],
+                        "day_of_week":       ev.get("day_of_week", ""),
+                        "event_type":        ev["event_type"],
+                        "event_name":        ev.get("display_name")
+                                             or TYPE_DISPLAY.get(ev["event_type"], ev["event_type"]),
+                        "target_revenue":    ev.get("projected_revenue"),
+                        "target_attendance": None,
+                        "target_avg_spend":  None,
+                    }
+                    for sched in _cached.values()
+                    for ev in sched.get("events", [])
+                    if _today.isoformat() <= ev.get("date", "") <= _week_end.isoformat()
+                ),
+                key=lambda e: e["date"],
+            )
+            _week_src = "optimizer" if _week else "none"
+
+        if _week:
+            st.caption(
+                "Scheduled events you've logged."
+                if _week_src == "scheduled"
+                else "No events scheduled yet — showing Optimizer suggestions."
+            )
+            _rows_html = ""
+            for e in _week:
+                _lbl = TYPE_DISPLAY.get(e["event_type"], e["event_type"].replace("_", " ").title())
+                _tr = f"${e['target_revenue']:,}" if e.get("target_revenue") else "—"
+                _ta = f"~{e['target_attendance']} guests" if e.get("target_attendance") else ""
+                _ts = f" &nbsp;·&nbsp; ${e['target_avg_spend']:.2f}/guest" if e.get("target_avg_spend") else ""
+                _rows_html += f"""
+<div class="forecast-row">
+  <span class="opt-event-date">{e['date']} {e.get('day_of_week','')[:3]}</span>
+  <span class="forecast-type">{_lbl}</span>
+  <span class="forecast-revenue">{_tr} <span style="color:#6a5060;font-size:0.72rem;">target</span></span>
+  <span class="forecast-sub">{_ta}{_ts}</span>
+</div>"""
+            st.markdown(f'<div style="margin:0.5rem 0 1.2rem;">{_rows_html}</div>', unsafe_allow_html=True)
+        else:
+            st.caption("No events scheduled this week. Add them via Log Event, or see the Optimizer tab.")
+
+        # ── Per-format projections (secondary) ───────────────────────────
         forecasts = results.get("forecasts", [])
         if forecasts:
-            st.subheader("Next event forecasts")
-            st.caption("Projected performance based on historical averages per event type.")
-
-            _TREND_LABEL = {"up": "↑ trending up", "down": "↓ trending down", "stable": "→ stable"}
-            _TREND_CLASS = {"up": "forecast-trend-up", "down": "forecast-trend-down", "stable": "forecast-trend-stable"}
-
-            TYPE_DISPLAY = {
-                "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
-                "comedy": "Comedy Night", "tasting": "Wine / Spirits Tasting",
-                "open_mic": "Open Mic", "other": "Other",
-            }
-
-            rows_html = ""
-            for f in forecasts:
-                label     = TYPE_DISPLAY.get(f["event_type"], f["event_type"].replace("_", " ").title())
-                trend_cls = _TREND_CLASS[f["trend"]]
-                trend_lbl = _TREND_LABEL[f["trend"]]
-                pts_label = f"{f['data_points']} event{'s' if f['data_points'] != 1 else ''}"
-                rows_html += f"""
+            with st.expander("Per-format projections (historical averages)"):
+                _TREND_LABEL = {"up": "↑ trending up", "down": "↓ trending down", "stable": "→ stable"}
+                _TREND_CLASS = {"up": "forecast-trend-up", "down": "forecast-trend-down", "stable": "forecast-trend-stable"}
+                rows_html = ""
+                for f in forecasts:
+                    label     = TYPE_DISPLAY.get(f["event_type"], f["event_type"].replace("_", " ").title())
+                    trend_cls = _TREND_CLASS[f["trend"]]
+                    trend_lbl = _TREND_LABEL[f["trend"]]
+                    pts_label = f"{f['data_points']} event{'s' if f['data_points'] != 1 else ''}"
+                    rows_html += f"""
 <div class="forecast-row">
   <span class="forecast-type">{label}</span>
   <span class="forecast-revenue">${f['projected_revenue']:,} <span style="color:#6a5060;font-size:0.75rem;">± ${f['revenue_std']:,}</span></span>
@@ -544,21 +921,46 @@ with tab_events:
   <span class="{trend_cls}">{trend_lbl}</span>
   <span class="forecast-pts">{pts_label}</span>
 </div>"""
-
-            st.markdown(f'<div style="margin:0.5rem 0 1.5rem;">{rows_html}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div style="margin:0.3rem 0;">{rows_html}</div>', unsafe_allow_html=True)
 
         st.subheader("Full recommendations")
         for rec in results["recommendations"]:
             st.markdown(f"- {rec}")
 
+        # ── Per-event metrics (most recent 30) ───────────────────────────
         st.subheader("Per-event metrics")
-        st.dataframe(metrics, use_container_width=True, hide_index=True)
+        _recent = metrics.tail(30)
+        if len(metrics) > 30:
+            st.caption(f"Showing the most recent 30 of {len(metrics):,} events.")
+        st.dataframe(_recent, use_container_width=True, hide_index=True)
+
+        # ── Charts: last 15 events, always pinning all-time best & worst ──
+        _last15 = metrics.tail(15)
+        _hi = metrics.loc[[metrics["total_sales"].idxmax()]]
+        _lo = metrics.loc[[metrics["total_sales"].idxmin()]]
+        _chart = (
+            pd.concat([_last15, _hi, _lo])
+            .drop_duplicates(subset="event_id")
+            .sort_values("date")
+            .copy()
+        )
+        # Unique label so repeated event names (e.g. recurring DJ Night) don't collapse.
+        _chart["label"] = _chart["date"].astype(str) + "  " + _chart["event_name"]
+        _chart = _chart.set_index("label")
 
         st.subheader("Total sales by event")
-        st.bar_chart(metrics.set_index("event_name")["total_sales"])
+        st.caption("Most recent 15 events, plus the all-time highest and lowest performers.")
+        st.bar_chart(_chart["total_sales"])
 
         st.subheader("Average spend per guest by event")
-        st.bar_chart(metrics.set_index("event_name")["avg_spend_per_guest"])
+        st.bar_chart(_chart["avg_spend_per_guest"])
+
+        if _show_pf_legend:
+            st.markdown(
+                f'<div class="pf-legend">{pf_badge_html()} &nbsp;{PF_LEGEND} '
+                f'(peak-time prediction activates once the Customer Flow feed is connected).</div>',
+                unsafe_allow_html=True,
+            )
 
         if results.get("report_path"):
             st.caption(f"Report saved to: {results['report_path']}")
@@ -763,10 +1165,20 @@ with tab_optimizer:
 
         st.divider()
 
-        # ── 3-week forward schedule ──────────────────────────────────────
+        # ── 3-week forward schedule (calendar view) ──────────────────────
         st.markdown("#### Recommended schedule")
+        st.caption("Hover any event for the booking rationale and actual-vs-predicted.")
 
         _actuals_by_date = {a["date"]: a for a in _opt.get("actuals", [])}
+        _DAYNAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+        def _esc(_s):
+            return (str(_s) if _s is not None else "").replace(
+                "&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+        # Shared weekday header (columns align with each week's grid).
+        _wd_html = "".join(f'<div class="cal-weekday">{_d}</div>' for _d in _DAYNAMES)
+        st.markdown(f'<div class="cal-weekday-row">{_wd_html}</div>', unsafe_allow_html=True)
 
         for _week in _opt["weeks"]:
             _ws   = _week["week_start"]
@@ -775,40 +1187,70 @@ with tab_optimizer:
             _cls  = "opt-week-new" if _week["is_new"] else "opt-week-retained"
             _badge = '<span class="opt-new-badge">new</span>' if _week["is_new"] else ""
 
-            _event_rows = ""
-            for _ev in _sched.get("events", []):
+            _by_date = {ev["date"]: ev for ev in _sched.get("events", [])}
+
+            _cells = ""
+            for _i in range(7):
+                _day  = _ws + _td(days=_i)
+                _dstr = _day.isoformat()
+                _ev   = _by_date.get(_dstr)
+
+                if not _ev:
+                    _cells += (
+                        '<div class="cal-cell cal-cell-empty">'
+                        f'<div class="cal-daynum">{_day.strftime("%b %-d")}</div></div>'
+                    )
+                    continue
+
                 _dname  = _TYPE_DISPLAY_DASH.get(_ev["event_type"], _ev.get("display_name", _ev["event_type"]))
                 _factor = _ev.get("key_factor", "")
-                _actual = _actuals_by_date.get(_ev["date"])
+                _proj   = _ev.get("projected_revenue", 0)
+                _exp_html = '<div class="cal-exp">◇ experiment</div>' if _factor.lower().startswith("experiment") else ""
 
+                _actual = _actuals_by_date.get(_dstr)
+                _actual_cell = ""
+                _actual_tip = ""
                 if _actual:
-                    _delta   = _actual["revenue_delta"]
-                    _dpct    = _actual.get("revenue_delta_pct", 0) or 0
-                    _dcls    = "opt-actual-badge-pos" if _delta >= 0 else "opt-actual-badge-neg"
-                    _dsign   = "+" if _delta >= 0 else ""
-                    _actual_html = (
-                        f'<span class="{_dcls}">'
-                        f'actual ${_actual["actual_revenue"]:,.0f} ({_dsign}{_dpct:.1f}%)'
-                        f'</span>'
+                    _delta = _actual["revenue_delta"]
+                    _dpct  = _actual.get("revenue_delta_pct", 0) or 0
+                    _acls  = "cal-ev-actual-pos" if _delta >= 0 else "cal-ev-actual-neg"
+                    _sign  = "+" if _delta >= 0 else ""
+                    _actual_cell = (
+                        f'<div class="{_acls}">act ${_actual["actual_revenue"]:,.0f} '
+                        f'({_sign}{_dpct:.0f}%)</div>'
                     )
-                else:
-                    _actual_html = ""
+                    _actual_tip = (
+                        '<div class="cal-tip-label">Actual</div>'
+                        f'<div class="cal-tip-row">${_actual["actual_revenue"]:,.0f} '
+                        f'({_sign}{_dpct:.1f}%) · {_actual["actual_attendance"]} guests</div>'
+                    )
 
-                _event_rows += f"""
-<div class="opt-event-row">
-  <span class="opt-event-date">{_ev['date']} {_ev.get('day_of_week','')[:3]}</span>
-  <span class="opt-event-name">{_dname}</span>
-  <span class="opt-event-rev">${_ev['projected_revenue']:,}</span>
-  <span class="opt-event-factor">{_factor}</span>
-  {_actual_html}
-</div>"""
+                _tip = (
+                    '<div class="cal-tip">'
+                    f'<div class="cal-tip-title">{_esc(_dname)}</div>'
+                    f'<div class="cal-tip-date">{_day.strftime("%A, %b %-d, %Y")}</div>'
+                    '<div class="cal-tip-label">Projected revenue</div>'
+                    f'<div class="cal-tip-row">${_proj:,}</div>'
+                    '<div class="cal-tip-label">Why this booking</div>'
+                    f'<div class="cal-tip-row">{_esc(_factor) or "—"}</div>'
+                    f'{_actual_tip}'
+                    '</div>'
+                )
+
+                _cells += (
+                    '<div class="cal-cell">'
+                    f'<div class="cal-daynum">{_day.strftime("%b %-d")}</div>'
+                    '<div class="cal-event">'
+                    f'<div class="cal-ev-name">{_esc(_dname)}</div>'
+                    f'<div class="cal-ev-rev">${_proj:,}</div>'
+                    f'{_exp_html}{_actual_cell}{_tip}'
+                    '</div></div>'
+                )
 
             st.markdown(f"""
 <div class="{_cls}">
-  <div class="opt-week-header">
-    {_ws.strftime('%b %d')} – {_we.strftime('%b %d, %Y')} {_badge}
-  </div>
-  {_event_rows}
+  <div class="opt-week-header">{_ws.strftime('%b %d')} – {_we.strftime('%b %d, %Y')} {_badge}</div>
+  <div class="cal-grid">{_cells}</div>
 </div>""", unsafe_allow_html=True)
 
         # ── Data caption ─────────────────────────────────────────────────

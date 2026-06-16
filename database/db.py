@@ -68,6 +68,80 @@ CREATE TABLE IF NOT EXISTS optimizer_schedule (
 )
 """
 
+# Daily reports (previous-night recap). Historically Postgres-only; now created
+# on both backends so local SQLite dev shows the recap too.
+_CREATE_DAILY_REPORTS_SQLITE = """
+CREATE TABLE IF NOT EXISTS daily_reports (
+    report_date  TEXT PRIMARY KEY,
+    metrics      TEXT NOT NULL,
+    report_text  TEXT NOT NULL,
+    generated_at TEXT DEFAULT (datetime('now'))
+)
+"""
+
+_CREATE_DAILY_REPORTS_PG = """
+CREATE TABLE IF NOT EXISTS daily_reports (
+    report_date  TEXT PRIMARY KEY,
+    metrics      JSONB NOT NULL,
+    report_text  TEXT NOT NULL,
+    generated_at TIMESTAMP DEFAULT now()
+)
+"""
+
+# Scheduled (future) events — kept strictly separate from the actuals `events`
+# table so predictions never corrupt logged metrics. Powers the "next applicable
+# night" / "current week" sections; manual upload UI is a Planned Feature.
+_CREATE_SCHEDULED_SQLITE = """
+CREATE TABLE IF NOT EXISTS scheduled_events (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    date              TEXT NOT NULL,
+    event_name        TEXT NOT NULL,
+    event_type        TEXT NOT NULL,
+    day_of_week       TEXT NOT NULL,
+    projected_revenue REAL    DEFAULT 0,
+    projected_attendance INTEGER DEFAULT 0,
+    projected_avg_spend  REAL DEFAULT 0,
+    source            TEXT DEFAULT 'manual',
+    created_at        TEXT DEFAULT (datetime('now')),
+    UNIQUE (date, event_type)
+)
+"""
+
+_CREATE_SCHEDULED_PG = """
+CREATE TABLE IF NOT EXISTS scheduled_events (
+    id                SERIAL PRIMARY KEY,
+    date              TEXT NOT NULL,
+    event_name        TEXT NOT NULL,
+    event_type        TEXT NOT NULL,
+    day_of_week       TEXT NOT NULL,
+    projected_revenue REAL    DEFAULT 0,
+    projected_attendance INTEGER DEFAULT 0,
+    projected_avg_spend  REAL DEFAULT 0,
+    source            TEXT DEFAULT 'manual',
+    created_at        TIMESTAMP DEFAULT now(),
+    UNIQUE (date, event_type)
+)
+"""
+
+# Once-per-day AI brief, keyed by the venue business date (3am-Eastern rollover).
+# One structured Claude call per venue-day; persisted so it survives Streamlit
+# Cloud restarts and is shared across sessions.
+_CREATE_DAILY_BRIEF_SQLITE = """
+CREATE TABLE IF NOT EXISTS daily_brief (
+    venue_date   TEXT PRIMARY KEY,
+    brief_json   TEXT NOT NULL,
+    generated_at TEXT DEFAULT (datetime('now'))
+)
+"""
+
+_CREATE_DAILY_BRIEF_PG = """
+CREATE TABLE IF NOT EXISTS daily_brief (
+    venue_date   TEXT PRIMARY KEY,
+    brief_json   TEXT NOT NULL,
+    generated_at TIMESTAMP DEFAULT now()
+)
+"""
+
 _CREATE_SQLITE = """
 CREATE TABLE IF NOT EXISTS events (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -145,6 +219,9 @@ def _init_sqlite() -> None:
     try:
         conn.execute(_CREATE_SQLITE)
         conn.execute(_CREATE_OPTIMIZER_SQLITE)
+        conn.execute(_CREATE_DAILY_REPORTS_SQLITE)
+        conn.execute(_CREATE_SCHEDULED_SQLITE)
+        conn.execute(_CREATE_DAILY_BRIEF_SQLITE)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
             _seed_sqlite(conn)
@@ -175,6 +252,9 @@ def _init_pg() -> None:
         with conn.cursor() as cur:
             cur.execute(_CREATE_PG)
             cur.execute(_CREATE_OPTIMIZER_PG)
+            cur.execute(_CREATE_DAILY_REPORTS_PG)
+            cur.execute(_CREATE_SCHEDULED_PG)
+            cur.execute(_CREATE_DAILY_BRIEF_PG)
             cur.execute("SELECT COUNT(*) FROM events")
             count = cur.fetchone()[0]
         conn.commit()
@@ -344,7 +424,9 @@ def load_headcount(date: str) -> pd.DataFrame:
 
 def save_daily_report(report_date: str, metrics: dict, report_text: str) -> None:
     import json
+    payload = json.dumps(metrics)
     if _use_postgres():
+        _init_pg()
         conn = _pg_conn()
         try:
             with conn.cursor() as cur:
@@ -354,38 +436,46 @@ def save_daily_report(report_date: str, metrics: dict, report_text: str) -> None
                     "ON CONFLICT (report_date) DO UPDATE "
                     "SET metrics = EXCLUDED.metrics, report_text = EXCLUDED.report_text, "
                     "generated_at = now()",
-                    (report_date, json.dumps(metrics), report_text),
+                    (report_date, payload, report_text),
                 )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO daily_reports (report_date, metrics, report_text) "
+                "VALUES (?, ?, ?)",
+                (report_date, payload, report_text),
+            )
             conn.commit()
         finally:
             conn.close()
 
 
 def load_daily_reports(limit: int = 30) -> pd.DataFrame:
-    if _use_postgres():
-        return _query(
-            f"SELECT report_date, metrics, report_text, generated_at "
-            f"FROM daily_reports ORDER BY report_date DESC LIMIT {limit}"
-        )
-    return pd.DataFrame(columns=["report_date", "metrics", "report_text", "generated_at"])
+    return _query(
+        f"SELECT report_date, metrics, report_text, generated_at "
+        f"FROM daily_reports ORDER BY report_date DESC LIMIT {limit}"
+    )
 
 
 def load_latest_daily_report() -> dict | None:
-    if _use_postgres():
-        df = _query(
-            "SELECT report_date, metrics, report_text, generated_at "
-            "FROM daily_reports ORDER BY report_date DESC LIMIT 1"
-        )
-        if df.empty:
-            return None
-        row = df.iloc[0]
-        return {
-            "report_date": row["report_date"],
-            "metrics": row["metrics"],
-            "report_text": row["report_text"],
-            "generated_at": row["generated_at"],
-        }
-    return None
+    df = _query(
+        "SELECT report_date, metrics, report_text, generated_at "
+        "FROM daily_reports ORDER BY report_date DESC LIMIT 1"
+    )
+    if df.empty:
+        return None
+    row = df.iloc[0]
+    return {
+        "report_date": row["report_date"],
+        "metrics": row["metrics"],
+        "report_text": row["report_text"],
+        "generated_at": row["generated_at"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -457,3 +547,122 @@ def load_events_in_range(start_date: str, end_date: str) -> pd.DataFrame:
         f"FROM events WHERE date >= '{start_date}' AND date <= '{end_date}' "
         f"ORDER BY date"
     )
+
+
+# ---------------------------------------------------------------------------
+# Scheduled (future) events
+# ---------------------------------------------------------------------------
+
+def insert_scheduled_event(data: dict) -> None:
+    """
+    Upsert a planned event. Keyed on (date, event_type); re-inserting the same
+    slot refreshes its projections. Never touches the actuals `events` table.
+    """
+    row = (
+        data["date"],
+        data["event_name"],
+        data["event_type"],
+        data["day_of_week"],
+        float(data.get("projected_revenue", 0) or 0),
+        int(data.get("projected_attendance", 0) or 0),
+        float(data.get("projected_avg_spend", 0) or 0),
+        data.get("source", "manual"),
+    )
+    cols = ("date, event_name, event_type, day_of_week, projected_revenue, "
+            "projected_attendance, projected_avg_spend, source")
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO scheduled_events ({cols}) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
+                    "ON CONFLICT (date, event_type) DO UPDATE SET "
+                    "event_name = EXCLUDED.event_name, "
+                    "day_of_week = EXCLUDED.day_of_week, "
+                    "projected_revenue = EXCLUDED.projected_revenue, "
+                    "projected_attendance = EXCLUDED.projected_attendance, "
+                    "projected_avg_spend = EXCLUDED.projected_avg_spend, "
+                    "source = EXCLUDED.source",
+                    row,
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                f"INSERT OR REPLACE INTO scheduled_events "
+                f"(id, {cols}) VALUES ("
+                "(SELECT id FROM scheduled_events WHERE date = ? AND event_type = ?), "
+                "?,?,?,?,?,?,?,?)",
+                (data["date"], data["event_type"], *row),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def load_scheduled_events_in_range(start_date: str, end_date: str) -> pd.DataFrame:
+    return _query(
+        f"SELECT date, event_name, event_type, day_of_week, projected_revenue, "
+        f"projected_attendance, projected_avg_spend, source "
+        f"FROM scheduled_events "
+        f"WHERE date >= '{start_date}' AND date <= '{end_date}' "
+        f"ORDER BY date"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Daily AI brief (once per venue-day, 3am-Eastern rollover)
+# ---------------------------------------------------------------------------
+
+def load_daily_brief(venue_date: str) -> dict | None:
+    """Return the stored brief dict for a venue date, or None if not generated."""
+    import json as _json
+    df = _query(
+        f"SELECT venue_date, brief_json, generated_at FROM daily_brief "
+        f"WHERE venue_date = '{venue_date}'"
+    )
+    if df.empty:
+        return None
+    row = df.iloc[0]
+    brief = row["brief_json"]
+    if isinstance(brief, str):
+        brief = _json.loads(brief)
+    return brief
+
+
+def save_daily_brief(venue_date: str, brief: dict) -> None:
+    import json as _json
+    payload = _json.dumps(brief)
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO daily_brief (venue_date, brief_json) "
+                    "VALUES (%s, %s) "
+                    "ON CONFLICT (venue_date) DO UPDATE "
+                    "SET brief_json = EXCLUDED.brief_json, generated_at = now()",
+                    (venue_date, payload),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO daily_brief (venue_date, brief_json) "
+                "VALUES (?, ?)",
+                (venue_date, payload),
+            )
+            conn.commit()
+        finally:
+            conn.close()
