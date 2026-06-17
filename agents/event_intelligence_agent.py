@@ -61,23 +61,21 @@ class EventIntelligenceAgent:
     # ------------------------------------------------------------------ #
     def merge_data(self) -> pd.DataFrame:
         """
-        Traffic is hourly (many rows per event), so first we collapse it to
-        one row per event:
-            - attendance     = total people who entered (sum of `entries`)
-            - peak_occupancy = the fullest the room got (max of `occupancy`)
-        Then we join events + sales + that traffic summary on [event_id, date].
+        Join events with sales on [event_id, date]. Attendance and peak
+        occupancy live on the events row (via load_events); hourly traffic
+        is only merged when those columns are missing (legacy CSV path).
         """
-        traffic_summary = (
-            self.traffic.groupby(["event_id", "date"])
-            .agg(attendance=("entries", "sum"),
-                 peak_occupancy=("occupancy", "max"))
-            .reset_index()
-        )
-
-        # Merge step by step on the shared keys. `how="left"` keeps every event
-        # even if (one day) a sales or traffic row is missing.
         merged = self.events.merge(self.sales, on=["event_id", "date"], how="left")
-        merged = merged.merge(traffic_summary, on=["event_id", "date"], how="left")
+
+        if "attendance" not in merged.columns or "peak_occupancy" not in merged.columns:
+            traffic_summary = (
+                self.traffic.groupby(["event_id", "date"])
+                .agg(attendance=("entries", "sum"),
+                     peak_occupancy=("occupancy", "max"))
+                .reset_index()
+            )
+            merged = merged.merge(traffic_summary, on=["event_id", "date"], how="left")
+
         return merged
 
     # ------------------------------------------------------------------ #
@@ -577,15 +575,21 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
 
         # 5) Promo efficiency — sales generated per $1 of promo spend.
         df_promo = df[df["promo_spend"] > 0].copy()
-        df_promo["sales_per_promo_dollar"] = (
-            df_promo["total_sales"] / df_promo["promo_spend"]
-        )
-        best_promo = df_promo.loc[df_promo["sales_per_promo_dollar"].idxmax()]
-        recs.append(
-            f"'{best_promo['event_name']}' returned "
-            f"${best_promo['sales_per_promo_dollar']:.1f} in sales for every $1 "
-            f"of promo spend — your most efficient marketing. Study what worked."
-        )
+        if not df_promo.empty:
+            df_promo["sales_per_promo_dollar"] = (
+                df_promo["total_sales"] / df_promo["promo_spend"]
+            )
+            best_promo = df_promo.loc[df_promo["sales_per_promo_dollar"].idxmax()]
+            recs.append(
+                f"'{best_promo['event_name']}' returned "
+                f"${best_promo['sales_per_promo_dollar']:.1f} in sales for every $1 "
+                f"of promo spend — your most efficient marketing. Study what worked."
+            )
+        else:
+            recs.append(
+                "No promo spend logged yet. Track marketing spend per event "
+                "to see which promotions drive the best return."
+            )
 
         # 6) Day-of-week effect — only when a format ran on multiple nights, so
         #    the signal isn't just type/day confounding.

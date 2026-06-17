@@ -68,6 +68,44 @@ CREATE TABLE IF NOT EXISTS optimizer_schedule (
 )
 """
 
+_CREATE_DAILY_REPORTS_SQLITE = """
+CREATE TABLE IF NOT EXISTS daily_reports (
+    report_date  TEXT PRIMARY KEY,
+    metrics      TEXT NOT NULL,
+    report_text  TEXT NOT NULL,
+    generated_at TEXT DEFAULT (datetime('now'))
+)
+"""
+
+_CREATE_DAILY_REPORTS_PG = """
+CREATE TABLE IF NOT EXISTS daily_reports (
+    report_date  TEXT PRIMARY KEY,
+    metrics      JSONB NOT NULL,
+    report_text  TEXT NOT NULL,
+    generated_at TIMESTAMP DEFAULT now()
+)
+"""
+
+_CREATE_HEADCOUNT_SQLITE = """
+CREATE TABLE IF NOT EXISTS hourly_headcount (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id       TEXT NOT NULL,
+    recorded_at    TEXT NOT NULL,
+    visitor_count  INTEGER NOT NULL DEFAULT 0,
+    queue_length   INTEGER NOT NULL DEFAULT 0
+)
+"""
+
+_CREATE_HEADCOUNT_PG = """
+CREATE TABLE IF NOT EXISTS hourly_headcount (
+    id             SERIAL PRIMARY KEY,
+    event_id       TEXT NOT NULL,
+    recorded_at    TIMESTAMP NOT NULL,
+    visitor_count  INTEGER NOT NULL DEFAULT 0,
+    queue_length   INTEGER NOT NULL DEFAULT 0
+)
+"""
+
 _CREATE_SQLITE = """
 CREATE TABLE IF NOT EXISTS events (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -145,6 +183,8 @@ def _init_sqlite() -> None:
     try:
         conn.execute(_CREATE_SQLITE)
         conn.execute(_CREATE_OPTIMIZER_SQLITE)
+        conn.execute(_CREATE_DAILY_REPORTS_SQLITE)
+        conn.execute(_CREATE_HEADCOUNT_SQLITE)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
             _seed_sqlite(conn)
@@ -175,6 +215,8 @@ def _init_pg() -> None:
         with conn.cursor() as cur:
             cur.execute(_CREATE_PG)
             cur.execute(_CREATE_OPTIMIZER_PG)
+            cur.execute(_CREATE_DAILY_REPORTS_PG)
+            cur.execute(_CREATE_HEADCOUNT_PG)
             cur.execute("SELECT COUNT(*) FROM events")
             count = cur.fetchone()[0]
         conn.commit()
@@ -204,38 +246,60 @@ def _seed_pg(conn) -> None:
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _max_event_num(event_ids: list[str]) -> int:
+    """Highest numeric suffix among IDs like E001, E002, …"""
+    max_num = 0
+    for eid in event_ids:
+        if len(eid) > 1 and eid[0] == "E" and eid[1:].isdigit():
+            max_num = max(max_num, int(eid[1:]))
+    return max_num
+
+
 def _next_event_id() -> str:
-    if _use_postgres():
-        conn = _pg_conn()
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT COUNT(*) FROM events")
-                count = cur.fetchone()[0]
-        finally:
-            conn.close()
-    else:
-        conn = sqlite3.connect(DB_PATH)
-        try:
-            count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        finally:
-            conn.close()
-    return f"E{count + 1:03d}"
-
-
-def _query(sql: str) -> pd.DataFrame:
     if _use_postgres():
         _init_pg()
         conn = _pg_conn()
         try:
             with conn.cursor() as cur:
-                cur.execute(sql)
+                cur.execute("SELECT event_id FROM events WHERE event_id LIKE 'E%'")
+                rows = [r[0] for r in cur.fetchall()]
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            rows = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT event_id FROM events WHERE event_id LIKE 'E%'"
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+    return f"E{_max_event_num(rows) + 1:03d}"
+
+
+def _query(sql: str, params: tuple | list | None = None) -> pd.DataFrame:
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, params or ())
                 cols = [d[0] for d in cur.description]
                 return pd.DataFrame(cur.fetchall(), columns=cols)
         finally:
             conn.close()
     else:
         _init_sqlite()
-        return pd.read_sql(sql, sqlite3.connect(DB_PATH))
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            if params:
+                return pd.read_sql(sql, conn, params=params)
+            return pd.read_sql(sql, conn)
+        finally:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +355,8 @@ def insert_event(data: dict) -> None:
 def load_events() -> pd.DataFrame:
     return _query(
         "SELECT event_id, date, event_name, event_type, day_of_week, "
-        "capacity, ticket_price, promo_spend FROM events ORDER BY date"
+        "capacity, ticket_price, promo_spend, attendance, peak_occupancy "
+        "FROM events ORDER BY date"
     )
 
 
@@ -314,6 +379,7 @@ def load_traffic() -> pd.DataFrame:
 
 def insert_headcount(event_id: str, recorded_at: str, visitor_count: int, queue_length: int = 0) -> None:
     if _use_postgres():
+        _init_pg()
         conn = _pg_conn()
         try:
             with conn.cursor() as cur:
@@ -325,17 +391,37 @@ def insert_headcount(event_id: str, recorded_at: str, visitor_count: int, queue_
             conn.commit()
         finally:
             conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                "INSERT INTO hourly_headcount (event_id, recorded_at, visitor_count, queue_length) "
+                "VALUES (?, ?, ?, ?)",
+                (event_id, recorded_at, visitor_count, queue_length),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def load_headcount(date: str) -> pd.DataFrame:
     if _use_postgres():
         return _query(
-            f"SELECT event_id, recorded_at, visitor_count, queue_length "
-            f"FROM hourly_headcount "
-            f"WHERE DATE(recorded_at) = '{date}' "
-            f"ORDER BY recorded_at"
+            "SELECT event_id, recorded_at, visitor_count, queue_length "
+            "FROM hourly_headcount "
+            "WHERE DATE(recorded_at) = %s "
+            "ORDER BY recorded_at",
+            params=(date,),
         )
-    return pd.DataFrame(columns=["event_id", "recorded_at", "visitor_count", "queue_length"])
+    _init_sqlite()
+    return _query(
+        "SELECT event_id, recorded_at, visitor_count, queue_length "
+        "FROM hourly_headcount "
+        "WHERE date(recorded_at) = ? "
+        "ORDER BY recorded_at",
+        params=(date,),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -344,7 +430,9 @@ def load_headcount(date: str) -> pd.DataFrame:
 
 def save_daily_report(report_date: str, metrics: dict, report_text: str) -> None:
     import json
+    metrics_json = json.dumps(metrics)
     if _use_postgres():
+        _init_pg()
         conn = _pg_conn()
         try:
             with conn.cursor() as cur:
@@ -354,8 +442,20 @@ def save_daily_report(report_date: str, metrics: dict, report_text: str) -> None
                     "ON CONFLICT (report_date) DO UPDATE "
                     "SET metrics = EXCLUDED.metrics, report_text = EXCLUDED.report_text, "
                     "generated_at = now()",
-                    (report_date, json.dumps(metrics), report_text),
+                    (report_date, metrics_json, report_text),
                 )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO daily_reports (report_date, metrics, report_text) "
+                "VALUES (?, ?, ?)",
+                (report_date, metrics_json, report_text),
+            )
             conn.commit()
         finally:
             conn.close()
@@ -364,28 +464,31 @@ def save_daily_report(report_date: str, metrics: dict, report_text: str) -> None
 def load_daily_reports(limit: int = 30) -> pd.DataFrame:
     if _use_postgres():
         return _query(
-            f"SELECT report_date, metrics, report_text, generated_at "
-            f"FROM daily_reports ORDER BY report_date DESC LIMIT {limit}"
+            "SELECT report_date, metrics, report_text, generated_at "
+            "FROM daily_reports ORDER BY report_date DESC LIMIT %s",
+            params=(limit,),
         )
-    return pd.DataFrame(columns=["report_date", "metrics", "report_text", "generated_at"])
+    return _query(
+        "SELECT report_date, metrics, report_text, generated_at "
+        "FROM daily_reports ORDER BY report_date DESC LIMIT ?",
+        params=(limit,),
+    )
 
 
 def load_latest_daily_report() -> dict | None:
-    if _use_postgres():
-        df = _query(
-            "SELECT report_date, metrics, report_text, generated_at "
-            "FROM daily_reports ORDER BY report_date DESC LIMIT 1"
-        )
-        if df.empty:
-            return None
-        row = df.iloc[0]
-        return {
-            "report_date": row["report_date"],
-            "metrics": row["metrics"],
-            "report_text": row["report_text"],
-            "generated_at": row["generated_at"],
-        }
-    return None
+    df = _query(
+        "SELECT report_date, metrics, report_text, generated_at "
+        "FROM daily_reports ORDER BY report_date DESC LIMIT 1"
+    )
+    if df.empty:
+        return None
+    row = df.iloc[0]
+    return {
+        "report_date": row["report_date"],
+        "metrics": row["metrics"],
+        "report_text": row["report_text"],
+        "generated_at": row["generated_at"],
+    }
 
 
 # ---------------------------------------------------------------------------
