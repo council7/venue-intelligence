@@ -19,13 +19,22 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import streamlit as st
+import pandas as pd
 
 from agents.event_intelligence_agent import EventIntelligenceAgent
 from agents.customer_flow_agent import CustomerFlowAgent
 from agents.marketing_agent import MarketingAgent
 from agents.daily_report_agent import DailyReportAgent
 from agents.booking_optimizer_agent import BookingOptimizerAgent
-from database.db import insert_event, load_daily_reports, load_latest_daily_report
+from database.db import insert_event, load_daily_reports, load_latest_daily_report, load_toast_sync_status
+from integrations.toast_status import (
+    default_sync_date,
+    is_toast_configured,
+    run_toast_dry_sync,
+    run_toast_live_sync,
+    test_toast_connection,
+    toast_credential_flags,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -418,8 +427,16 @@ def run_event_agent() -> dict:
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
-tab_events, tab_log, tab_flow, tab_marketing, tab_report, tab_optimizer = st.tabs(
-    ["🌹 Event Intelligence", "✦ Log Event", "◈ Customer Flow", "✦ Marketing", "◈ Daily Report", "📅 Optimizer"]
+tab_events, tab_log, tab_toast, tab_flow, tab_marketing, tab_report, tab_optimizer = st.tabs(
+    [
+        "🌹 Event Intelligence",
+        "✦ Log Event",
+        "◈ Connect Toast",
+        "◈ Customer Flow",
+        "✦ Marketing",
+        "◈ Daily Report",
+        "📅 Optimizer",
+    ]
 )
 
 # ── Event Intelligence ──────────────────────────────────────────────────────
@@ -644,6 +661,157 @@ with tab_log:
             # Clear the cached agent result so Event Intelligence tab shows new data.
             run_event_agent.clear()
             st.success(f"'{event_name}' saved! Switch to the Event Intelligence tab to see updated insights.")
+
+# ── Connect Toast ─────────────────────────────────────────────────────────────
+with tab_toast:
+    st.subheader("Connect Toast POS")
+    st.caption(
+        "Pull nightly bar and food sales from Toast into your event database. "
+        "Read-only — your app never writes back to Toast."
+    )
+
+    creds = toast_credential_flags()
+    configured = is_toast_configured()
+    sync_status = load_toast_sync_status()
+
+    if configured:
+        st.success("Credentials detected — ready to test or sync.")
+    else:
+        st.warning(
+            "Toast credentials are not configured yet. Add them to "
+            "`.streamlit/secrets.toml` (local) or Streamlit Cloud secrets (production)."
+        )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Client ID", "Set" if creds["TOAST_CLIENT_ID"] else "Missing")
+    c2.metric("Client Secret", "Set" if creds["TOAST_CLIENT_SECRET"] else "Missing")
+    c3.metric("Restaurant GUID", "Set" if creds["TOAST_RESTAURANT_GUID"] else "Missing")
+    c4.metric("Nights synced", sync_status["synced_nights"])
+
+    if sync_status["last_synced_at"]:
+        st.info(
+            f"Last sync: **{sync_status['last_synced_at']}** "
+            f"(business date {sync_status['last_synced_date']})"
+        )
+    else:
+        st.info("No Toast sync has run yet.")
+
+    with st.expander("Setup checklist (bar owner + you)", expanded=not configured):
+        st.markdown(
+            """
+**Bar owner**
+1. Confirm Toast **Restaurant Management Suite Essentials** or higher.
+2. Enable **8.4 Manage Integrations** permission in Toast Web.
+3. Toast Web → **Integrations → Manage credentials** → create read-only credentials.
+4. Enable **`orders:read`** scope for the venue location.
+5. Send you the **Client ID**, **Client Secret**, and **Restaurant GUID** securely.
+
+**You (app designer)**
+1. Add credentials to `.streamlit/secrets.toml` (see `.streamlit/secrets.toml.example`).
+2. Click **Test connection** below.
+3. Run a **dry-run sync** for a recent night and compare totals to Toast's report.
+4. Run **Sync to database** or wait for the nightly GitHub Action.
+            """
+        )
+
+    with st.expander("What we read / what stays manual"):
+        st.markdown(
+            """
+| From Toast (automatic) | Stays manual |
+|----------------------|--------------|
+| Bar sales | Event name & type |
+| Food sales | Attendance |
+| Transaction count | Peak occupancy |
+| Business date | Promo spend |
+
+Card numbers and full guest PII are **not** stored. Credentials live only in server-side secrets.
+            """
+        )
+
+    st.divider()
+    st.markdown("#### Test & sync")
+
+    col_test, col_date = st.columns([1, 2])
+    with col_test:
+        test_clicked = st.button("Test connection", type="secondary", use_container_width=True)
+    with col_date:
+        sync_date = st.date_input("Business date", value=default_sync_date())
+
+    col_dry, col_live = st.columns(2)
+    with col_dry:
+        dry_clicked = st.button("Dry-run sync (no save)", use_container_width=True)
+    with col_live:
+        live_clicked = st.button("Sync to database", type="primary", use_container_width=True)
+
+    if test_clicked:
+        with st.spinner("Authenticating with Toast…"):
+            result = test_toast_connection()
+        if result["status"] == "ok":
+            st.success(result["message"])
+        elif result["status"] == "config":
+            st.warning(result["message"])
+        else:
+            st.error(result["message"])
+
+    if dry_clicked:
+        with st.spinner(f"Fetching Toast orders for {sync_date.isoformat()}…"):
+            result = run_toast_dry_sync(sync_date)
+        if result.get("status") in ("config", "error"):
+            st.error(result.get("error", "Sync failed."))
+        else:
+            st.success("Dry-run complete — nothing written to the database.")
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Bar sales", f"${result['bar_sales']:,.2f}")
+            m2.metric("Food sales", f"${result['food_sales']:,.2f}")
+            m3.metric("Transactions", result["transactions"])
+            m4.metric("Orders fetched", result["order_count"])
+            if result.get("category_totals"):
+                st.markdown("**Sales by Toast category**")
+                st.dataframe(
+                    [
+                        {"category": k, "amount": v}
+                        for k, v in result["category_totals"].items()
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+    if live_clicked:
+        if not configured:
+            st.error("Configure Toast credentials before running a live sync.")
+        else:
+            with st.spinner(f"Syncing {sync_date.isoformat()} to database…"):
+                result = run_toast_live_sync(sync_date)
+            if result.get("status") in ("config", "error"):
+                st.error(result.get("error", "Sync failed."))
+            else:
+                run_event_agent.clear()
+                st.success(
+                    f"Synced **{sync_date.isoformat()}** → event `{result['event_id']}` "
+                    f"(${result['bar_sales'] + result['food_sales']:,.2f} total)."
+                )
+                st.json(result)
+
+    st.divider()
+    st.markdown("#### Recent Toast syncs")
+    recent = sync_status["recent"]
+    if recent.empty:
+        st.caption("No synced nights yet. Run a live sync or wait for the nightly job.")
+    else:
+        display = recent.copy()
+        display["bar_sales"] = pd.to_numeric(display["bar_sales"], errors="coerce").map(
+            lambda v: f"${v:,.2f}"
+        )
+        display["food_sales"] = pd.to_numeric(display["food_sales"], errors="coerce").map(
+            lambda v: f"${v:,.2f}"
+        )
+        st.dataframe(
+            display[
+                ["date", "event_name", "bar_sales", "food_sales", "transactions", "toast_synced_at"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
 
 # ── Customer Flow (placeholder) ─────────────────────────────────────────────
 with tab_flow:

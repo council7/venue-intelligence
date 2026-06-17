@@ -723,3 +723,27 @@ def load_day_transactions(event_date: str) -> int | None:
     values = pd.to_numeric(df["transactions"], errors="coerce").fillna(0)
     total = int(values.sum())
     return total if total > 0 else None
+
+
+def load_toast_sync_status() -> dict:
+    """Summary for the Connect Toast dashboard tab."""
+    df = _query(
+        "SELECT event_id, date, event_name, bar_sales, food_sales, transactions, toast_synced_at "
+        "FROM events WHERE toast_synced_at IS NOT NULL AND toast_synced_at != '' "
+        "ORDER BY toast_synced_at DESC"
+    )
+    if df.empty:
+        return {
+            "synced_nights": 0,
+            "last_synced_at": None,
+            "last_synced_date": None,
+            "recent": df,
+        }
+
+    last_row = df.iloc[0]
+    return {
+        "synced_nights": len(df),
+        "last_synced_at": last_row.get("toast_synced_at"),
+        "last_synced_date": last_row.get("date"),
+        "recent": df.head(10),
+    }
