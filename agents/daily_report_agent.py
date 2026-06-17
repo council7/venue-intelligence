@@ -30,7 +30,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from database.db import load_events, load_sales, load_headcount, save_daily_report
+from database.db import load_events, load_sales, load_headcount, load_day_transactions, save_daily_report
 
 
 class DailyReportAgent:
@@ -87,9 +87,11 @@ class DailyReportAgent:
             longest_queue = int(queue_row["queue_length"])
             longest_queue_time = str(queue_row["recorded_at"])
 
-        # Transactions and conversion rate — placeholders until Toast is connected
-        transactions = None
+        # Transactions and conversion rate from Toast sync (when connected)
+        transactions = load_day_transactions(date_str)
         conversion_rate = None
+        if transactions is not None and total_visitors > 0:
+            conversion_rate = round(transactions / total_visitors, 4)
 
         return {
             "date": date_str,

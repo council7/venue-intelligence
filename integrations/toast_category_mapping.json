@@ -1,0 +1,24 @@
+{
+  "_comment": "Map Toast sales category names (case-insensitive) to bar_sales or food_sales. Edit after inspecting your Toast menu categories.",
+  "default_bucket": "bar",
+  "bar": [
+    "bar",
+    "beer",
+    "wine",
+    "cocktails",
+    "liquor",
+    "spirits",
+    "na beverages",
+    "beverages",
+    "drinks"
+  ],
+  "food": [
+    "food",
+    "kitchen",
+    "appetizers",
+    "entrees",
+    "mains",
+    "sides",
+    "dessert"
+  ]
+}

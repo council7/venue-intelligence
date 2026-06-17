@@ -17,6 +17,7 @@ PUBLIC API (what the agents call):
 
 import os
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -120,7 +121,9 @@ CREATE TABLE IF NOT EXISTS events (
     bar_sales      REAL    NOT NULL DEFAULT 0,
     food_sales     REAL    NOT NULL DEFAULT 0,
     attendance     INTEGER NOT NULL DEFAULT 0,
-    peak_occupancy INTEGER NOT NULL DEFAULT 0
+    peak_occupancy INTEGER NOT NULL DEFAULT 0,
+    transactions   INTEGER NOT NULL DEFAULT 0,
+    toast_synced_at TEXT
 )
 """
 
@@ -138,9 +141,21 @@ CREATE TABLE IF NOT EXISTS events (
     bar_sales      REAL    NOT NULL DEFAULT 0,
     food_sales     REAL    NOT NULL DEFAULT 0,
     attendance     INTEGER NOT NULL DEFAULT 0,
-    peak_occupancy INTEGER NOT NULL DEFAULT 0
+    peak_occupancy INTEGER NOT NULL DEFAULT 0,
+    transactions   INTEGER NOT NULL DEFAULT 0,
+    toast_synced_at TIMESTAMP
 )
 """
+
+_TOAST_COLUMN_MIGRATIONS_SQLITE = (
+    "ALTER TABLE events ADD COLUMN transactions INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE events ADD COLUMN toast_synced_at TEXT",
+)
+
+_TOAST_COLUMN_MIGRATIONS_PG = (
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS transactions INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS toast_synced_at TIMESTAMP",
+)
 
 # ---------------------------------------------------------------------------
 # Seed data (shared between both backends)
@@ -174,6 +189,25 @@ def _load_seed_rows() -> list[tuple]:
 
 
 # ---------------------------------------------------------------------------
+# Schema migrations
+# ---------------------------------------------------------------------------
+
+def _ensure_toast_columns_sqlite(conn: sqlite3.Connection) -> None:
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
+    for sql in _TOAST_COLUMN_MIGRATIONS_SQLITE:
+        column = sql.split("ADD COLUMN", 1)[1].strip().split()[0]
+        if column not in existing:
+            conn.execute(sql)
+            existing.add(column)
+
+
+def _ensure_toast_columns_pg(conn) -> None:
+    with conn.cursor() as cur:
+        for sql in _TOAST_COLUMN_MIGRATIONS_PG:
+            cur.execute(sql)
+
+
+# ---------------------------------------------------------------------------
 # SQLite init + seed
 # ---------------------------------------------------------------------------
 
@@ -185,6 +219,7 @@ def _init_sqlite() -> None:
         conn.execute(_CREATE_OPTIMIZER_SQLITE)
         conn.execute(_CREATE_DAILY_REPORTS_SQLITE)
         conn.execute(_CREATE_HEADCOUNT_SQLITE)
+        _ensure_toast_columns_sqlite(conn)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
             _seed_sqlite(conn)
@@ -219,6 +254,7 @@ def _init_pg() -> None:
             cur.execute(_CREATE_HEADCOUNT_PG)
             cur.execute("SELECT COUNT(*) FROM events")
             count = cur.fetchone()[0]
+        _ensure_toast_columns_pg(conn)
         conn.commit()
         if count == 0:
             _seed_pg(conn)
@@ -560,3 +596,130 @@ def load_events_in_range(start_date: str, end_date: str) -> pd.DataFrame:
         f"FROM events WHERE date >= '{start_date}' AND date <= '{end_date}' "
         f"ORDER BY date"
     )
+
+
+# ---------------------------------------------------------------------------
+# Toast POS sync
+# ---------------------------------------------------------------------------
+
+def _toast_sync_timestamp() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def upsert_event_sales(
+    event_date: str,
+    *,
+    bar_sales: float,
+    food_sales: float,
+    transactions: int,
+) -> str:
+    """
+    Write Toast sales for ``event_date``.
+
+    If an event row already exists for that date, update its sales fields.
+    Otherwise create a placeholder row the owner can rename in Log Event later.
+    Returns the affected ``event_id``.
+    """
+    synced_at = _toast_sync_timestamp()
+
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT event_id FROM events WHERE date = %s ORDER BY event_id LIMIT 1",
+                    (event_date,),
+                )
+                row = cur.fetchone()
+                if row:
+                    event_id = row[0]
+                    cur.execute(
+                        "UPDATE events SET bar_sales = %s, food_sales = %s, "
+                        "transactions = %s, toast_synced_at = %s WHERE event_id = %s",
+                        (bar_sales, food_sales, transactions, synced_at, event_id),
+                    )
+                else:
+                    event_id = _next_event_id()
+                    day = datetime.fromisoformat(event_date).strftime("%A")
+                    cur.execute(
+                        f"INSERT INTO events ({_EVENTS_COLS}, transactions, toast_synced_at) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (
+                            event_id,
+                            event_date,
+                            f"Toast sync — {event_date}",
+                            "other",
+                            day,
+                            100,
+                            0.0,
+                            0.0,
+                            bar_sales,
+                            food_sales,
+                            0,
+                            0,
+                            transactions,
+                            synced_at,
+                        ),
+                    )
+            conn.commit()
+            return event_id
+        finally:
+            conn.close()
+
+    _init_sqlite()
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT event_id FROM events WHERE date = ? ORDER BY event_id LIMIT 1",
+            (event_date,),
+        ).fetchone()
+        if row:
+            event_id = row[0]
+            conn.execute(
+                "UPDATE events SET bar_sales = ?, food_sales = ?, transactions = ?, "
+                "toast_synced_at = ? WHERE event_id = ?",
+                (bar_sales, food_sales, transactions, synced_at, event_id),
+            )
+        else:
+            event_id = _next_event_id()
+            day = datetime.fromisoformat(event_date).strftime("%A")
+            conn.execute(
+                f"INSERT INTO events ({_EVENTS_COLS}, transactions, toast_synced_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id,
+                    event_date,
+                    f"Toast sync — {event_date}",
+                    "other",
+                    day,
+                    100,
+                    0.0,
+                    0.0,
+                    bar_sales,
+                    food_sales,
+                    0,
+                    0,
+                    transactions,
+                    synced_at,
+                ),
+            )
+        conn.commit()
+        return event_id
+    finally:
+        conn.close()
+
+
+def load_day_transactions(event_date: str) -> int | None:
+    """Sum Toast transaction count for all events on a date (usually one row)."""
+    df = _query(
+        "SELECT transactions FROM events WHERE date = ? ORDER BY event_id"
+        if not _use_postgres()
+        else "SELECT transactions FROM events WHERE date = %s ORDER BY event_id",
+        params=(event_date,),
+    )
+    if df.empty:
+        return None
+    values = pd.to_numeric(df["transactions"], errors="coerce").fillna(0)
+    total = int(values.sum())
+    return total if total > 0 else None
