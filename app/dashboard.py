@@ -730,6 +730,12 @@ with tab_optimizer:
         with st.spinner("Loading schedule…"):
             _opt = BookingOptimizerAgent().run(_event_results)
 
+        if _opt.get("error_message"):
+            st.error(_opt["error_message"])
+
+        if not _opt["weeks"] and not _opt.get("error_message"):
+            st.info("No schedule available yet. Cached weeks appear here after the first successful generation.")
+
         _TYPE_DISPLAY_DASH = {
             "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
             "comedy": "Comedy Night", "tasting": "Wine & Spirits Tasting",

@@ -97,10 +97,22 @@ class BookingOptimizerAgent:
         empty     = [w for w in week_starts if str(w) not in cached]
 
         new_schedules: dict[str, dict] = {}
+        error_message: str | None = None
         if empty and self._api_key:
-            new_schedules = self._call_opus(empty, context)
-            for ws, sched in new_schedules.items():
-                save_optimizer_week(ws, json.dumps(sched))
+            try:
+                new_schedules = self._call_opus(empty, context)
+                for ws, sched in new_schedules.items():
+                    save_optimizer_week(ws, json.dumps(sched))
+            except anthropic.AuthenticationError:
+                error_message = (
+                    "Invalid ANTHROPIC_API_KEY. Check that the key is correct and active."
+                )
+            except anthropic.APIError as exc:
+                error_message = f"Claude API error: {exc}"
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+                error_message = f"Could not parse optimizer schedule: {exc}"
+            except Exception as exc:
+                error_message = f"Optimizer failed: {exc}"
 
         # Assemble ordered week list
         weeks = []
@@ -129,6 +141,7 @@ class BookingOptimizerAgent:
             "data_fields_analyzed": data_fields,
             "actuals":             actuals,
             "has_api_key":         bool(self._api_key),
+            "error_message":       error_message,
         }
 
     # ------------------------------------------------------------------ #
