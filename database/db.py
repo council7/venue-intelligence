@@ -727,11 +727,19 @@ def load_day_transactions(event_date: str) -> int | None:
 
 def load_toast_sync_status() -> dict:
     """Summary for the Connect Toast dashboard tab."""
-    df = _query(
-        "SELECT event_id, date, event_name, bar_sales, food_sales, transactions, toast_synced_at "
-        "FROM events WHERE toast_synced_at IS NOT NULL AND toast_synced_at != '' "
-        "ORDER BY toast_synced_at DESC"
-    )
+    if _use_postgres():
+        sql = (
+            "SELECT event_id, date, event_name, bar_sales, food_sales, transactions, toast_synced_at "
+            "FROM events WHERE toast_synced_at IS NOT NULL "
+            "ORDER BY toast_synced_at DESC"
+        )
+    else:
+        sql = (
+            "SELECT event_id, date, event_name, bar_sales, food_sales, transactions, toast_synced_at "
+            "FROM events WHERE toast_synced_at IS NOT NULL AND toast_synced_at != '' "
+            "ORDER BY toast_synced_at DESC"
+        )
+    df = _query(sql)
     if df.empty:
         return {
             "synced_nights": 0,
