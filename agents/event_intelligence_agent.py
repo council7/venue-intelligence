@@ -107,6 +107,7 @@ class EventIntelligenceAgent:
         self.metrics = df[[
             "event_id", "date", "event_name", "event_type", "day_of_week",
             "capacity", "attendance", "peak_occupancy", "occupancy_pct",
+            "bar_sales", "food_sales",
             "total_sales", "avg_spend_per_guest", "promo_spend",
         ]].copy()
 
@@ -238,6 +239,7 @@ class EventIntelligenceAgent:
                 })
             day_breakdown.sort(key=lambda d: d["avg_revenue"], reverse=True)
 
+            n_pts = int(len(group))
             forecasts.append({
                 "event_type":       event_type,
                 "projected_revenue": round(proj_revenue),
@@ -245,7 +247,13 @@ class EventIntelligenceAgent:
                 "projected_attendance": round(proj_attend),
                 "projected_avg_spend":  round(proj_spend, 2),
                 "trend":            trend,
-                "data_points":      int(len(group)),
+                "data_points":      n_pts,
+                "confidence": (
+                    "high" if n_pts >= 4
+                    else "medium" if n_pts >= MIN_CELL_SAMPLE
+                    else "low"
+                ),
+                "low_confidence":   n_pts < MIN_CELL_SAMPLE,
                 "by_day":           day_breakdown,
                 "best_day":         day_breakdown[0]["day_of_week"],
             })
@@ -612,6 +620,39 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         return recs
 
     # ------------------------------------------------------------------ #
+    # Derive insights from self.metrics (no DB reload)
+    # ------------------------------------------------------------------ #
+    def derive_insights(
+        self,
+        window_days: int = 30,
+        use_llm: bool = True,
+    ) -> dict:
+        """Compute summary, trends, forecasts, ROI, matrix, and recommendations."""
+        summary = self.summarize()
+        trends = self.compute_trends(window_days=window_days)
+        forecasts = self.compute_forecasts()
+        roi = self.compute_roi_summary()
+        day_type_matrix = self.compute_day_type_matrix()
+
+        if use_llm:
+            recommendations = self.generate_recommendations(
+                summary, trends, day_type_matrix
+            )
+        else:
+            recommendations = self._rule_based_recommendations(
+                summary, day_type_matrix
+            )
+
+        return {
+            "summary": summary,
+            "trends": trends,
+            "forecasts": forecasts,
+            "roi": roi,
+            "day_type_matrix": day_type_matrix,
+            "recommendations": recommendations,
+        }
+
+    # ------------------------------------------------------------------ #
     # Orchestrator: run the whole pipeline
     # ------------------------------------------------------------------ #
     def run(self, write_report: bool = True) -> dict:
@@ -626,27 +667,20 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         """
         self.load_data()
         self.compute_metrics()
-        summary = self.summarize()
-        trends = self.compute_trends()
-        forecasts = self.compute_forecasts()
-        roi = self.compute_roi_summary()
-        day_type_matrix = self.compute_day_type_matrix()
-        recommendations = self.generate_recommendations(summary, trends, day_type_matrix)
+        insights = self.derive_insights(window_days=30)
 
         report_path = None
         if write_report:
             report_path = save_markdown_report(
-                self.metrics, summary, recommendations, day_type_matrix
+                self.metrics,
+                insights["summary"],
+                insights["recommendations"],
+                insights["day_type_matrix"],
             )
 
         return {
             "metrics": self.metrics,
-            "summary": summary,
-            "trends": trends,
-            "forecasts": forecasts,
-            "roi": roi,
-            "day_type_matrix": day_type_matrix,
-            "recommendations": recommendations,
+            **insights,
             "report_path": report_path,
         }
 

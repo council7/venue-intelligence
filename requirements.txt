@@ -3,6 +3,7 @@ pandas>=2.0
 
 # Dashboard UI
 streamlit>=1.30
+plotly>=5.18
 
 # Lets pandas render Markdown tables in the report (df.to_markdown)
 tabulate>=0.9
