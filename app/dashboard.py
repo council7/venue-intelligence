@@ -1174,12 +1174,18 @@ with tab_optimizer:
 
     _event_results = run_event_agent()
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        st.warning("ANTHROPIC_API_KEY is required to generate schedules. Add it to .streamlit/secrets.toml.")
-    else:
-        with st.spinner("Loading schedule…"):
-            _opt = BookingOptimizerAgent().run(_event_results)
+    with st.spinner("Loading schedule…"):
+        _opt = BookingOptimizerAgent().run(_event_results)
 
+    # Always render the calendar whenever a schedule exists (cached or freshly
+    # generated). The agent only calls Opus when a key is present AND a week is
+    # missing from cache, so cached weeks still show without a key.
+    if not _opt["weeks"]:
+        st.warning(
+            "No schedule available yet. Set ANTHROPIC_API_KEY in "
+            ".streamlit/secrets.toml to generate one."
+        )
+    else:
         _TYPE_DISPLAY_DASH = {
             "dj": "DJ Night", "live_music": "Live Music", "trivia": "Trivia Night",
             "comedy": "Comedy Night", "tasting": "Wine & Spirits Tasting",
