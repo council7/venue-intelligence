@@ -173,6 +173,24 @@ CREATE TABLE IF NOT EXISTS event_weather (
 )
 """
 
+# Simple key/value app settings (e.g. the email address weekly recaps are sent
+# to). Kept generic so future preferences don't each need their own column.
+_CREATE_SETTINGS_SQLITE = """
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+)
+"""
+
+_CREATE_SETTINGS_PG = """
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT,
+    updated_at TIMESTAMP DEFAULT now()
+)
+"""
+
 _CREATE_SQLITE = """
 CREATE TABLE IF NOT EXISTS events (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -254,6 +272,7 @@ def _init_sqlite() -> None:
         conn.execute(_CREATE_SCHEDULED_SQLITE)
         conn.execute(_CREATE_DAILY_BRIEF_SQLITE)
         conn.execute(_CREATE_WEATHER_SQLITE)
+        conn.execute(_CREATE_SETTINGS_SQLITE)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0:
             _seed_sqlite(conn)
@@ -288,6 +307,7 @@ def _init_pg() -> None:
             cur.execute(_CREATE_SCHEDULED_PG)
             cur.execute(_CREATE_DAILY_BRIEF_PG)
             cur.execute(_CREATE_WEATHER_PG)
+            cur.execute(_CREATE_SETTINGS_PG)
             cur.execute("SELECT COUNT(*) FROM events")
             count = cur.fetchone()[0]
         conn.commit()
@@ -904,3 +924,45 @@ def get_weather(date_str: str) -> dict | None:
     fresh["is_forecast"] = 1 if is_forecast else 0
     _save_weather(fresh)
     return fresh
+
+
+# ---------------------------------------------------------------------------
+# App settings (key/value) — e.g. report_email for weekly recaps
+# ---------------------------------------------------------------------------
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    """Return a stored setting value, or `default` if unset."""
+    df = _query(f"SELECT value FROM app_settings WHERE key = '{key}'")
+    if df.empty or df.iloc[0]["value"] is None:
+        return default
+    return str(df.iloc[0]["value"])
+
+
+def set_setting(key: str, value: str) -> None:
+    """Upsert a setting value."""
+    if _use_postgres():
+        _init_pg()
+        conn = _pg_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO app_settings (key, value) VALUES (%s, %s) "
+                    "ON CONFLICT (key) DO UPDATE "
+                    "SET value = EXCLUDED.value, updated_at = now()",
+                    (key, value),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        _init_sqlite()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value, updated_at) "
+                "VALUES (?, ?, datetime('now'))",
+                (key, value),
+            )
+            conn.commit()
+        finally:
+            conn.close()

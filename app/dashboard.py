@@ -33,6 +33,8 @@ from database.db import (
     load_daily_reports,
     load_latest_daily_report,
     load_optimizer_weeks,
+    get_setting,
+    set_setting,
 )
 
 
@@ -1098,6 +1100,36 @@ with tab_marketing:
 with tab_report:
     st.subheader("Daily Business Report")
     st.caption("Auto-generated each morning. Summarizes the previous day's performance.")
+
+    # ── Weekly recap delivery (placeholder for authenticated users) ──────────
+    # Stores the destination address; the scheduled weekly-recap email job
+    # (held until Google Calendar auth is wired) will read it via get_setting.
+    with st.expander("✉️ Weekly recap delivery"):
+        st.caption(
+            "Email a weekly performance recap to this address. "
+            "Sent once a week, not daily. Leave blank to disable."
+        )
+        _current_email = get_setting("report_email", "") or ""
+        _email_in = st.text_input(
+            "Report email destination",
+            value=_current_email,
+            placeholder="owner@example.com",
+            help="Where the weekly recap email is delivered.",
+        )
+        if st.button("Save delivery settings"):
+            _val = _email_in.strip()
+            if _val and ("@" not in _val or "." not in _val.split("@")[-1]):
+                st.error("Enter a valid email address (e.g. owner@example.com).")
+            else:
+                set_setting("report_email", _val)
+                st.success(
+                    f"Weekly recaps will be sent to {_val}."
+                    if _val else "Weekly recap email disabled."
+                )
+        st.caption(
+            "⏳ Scheduled sending activates once Google Calendar is connected — "
+            "this only saves the destination for now."
+        )
 
     col_run, col_spacer = st.columns([1, 3])
     with col_run:
