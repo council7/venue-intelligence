@@ -6,6 +6,7 @@ import streamlit as st
 ROSE_CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0');
 
 /* ── BASE ─────────────────────────────────────────────────── */
 html, body, .stApp { background: #0f0b12; color: #ede0e5; }
@@ -51,9 +52,76 @@ h1, h2, h3, h4 {
     font-weight: 400;
 }
 
-p, label, div, span, td, th, .stMarkdown {
+/* Scope Jost to content — do NOT apply to bare div/span (breaks Material icons) */
+.stApp .stMarkdown p,
+.stApp .stMarkdown li,
+.stApp label,
+.stApp td,
+.stApp th,
+.stApp .stCaption,
+.stApp [data-testid="stMetricLabel"] p,
+.stApp [data-testid="stExpander"] details summary p {
     font-family: 'Jost', sans-serif !important;
     font-weight: 300;
+}
+
+/* Streamlit Material icon ligatures (expander chevrons, widget icons) */
+.material-symbols-rounded,
+[data-testid="stIconMaterial"],
+[data-testid="stExpander"] [data-testid="stIconMaterial"] {
+    font-family: 'Material Symbols Rounded', sans-serif !important;
+    font-weight: normal !important;
+    font-style: normal !important;
+    letter-spacing: normal !important;
+    text-transform: none !important;
+    line-height: 1 !important;
+    font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24 !important;
+    -webkit-font-smoothing: antialiased;
+    speak: never;
+}
+
+/* Expander header layout — keep chevron from overlapping label */
+[data-testid="stExpander"] details > summary {
+    display: flex !important;
+    align-items: center !important;
+    gap: 0.45rem !important;
+}
+
+[data-testid="stExpander"] details > summary > span,
+[data-testid="stExpander"] details > summary > div {
+    display: flex !important;
+    align-items: center !important;
+    gap: 0.45rem !important;
+}
+
+[data-testid="stExpander"] details > summary p {
+    margin: 0 !important;
+    color: #c9a0aa !important;
+    font-size: 0.82rem !important;
+    letter-spacing: 0.06em !important;
+}
+
+/* Fallback: hide leaked ligature text (e.g. keyboard_arrow_right) and show chevron */
+[data-testid="stExpander"] [data-testid="stIconMaterial"] {
+    font-size: 0 !important;
+    width: 1.1rem;
+    min-width: 1.1rem;
+    overflow: hidden;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+}
+
+[data-testid="stExpander"] [data-testid="stIconMaterial"]::before {
+    content: "▸";
+    font-family: 'Jost', sans-serif !important;
+    font-size: 0.95rem !important;
+    color: #c96b7e;
+    line-height: 1;
+}
+
+[data-testid="stExpander"] details[open] > summary [data-testid="stIconMaterial"]::before {
+    content: "▾";
 }
 
 h2 {
