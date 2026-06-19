@@ -1,7 +1,7 @@
 """
 app/dashboard.py
 ----------------
-Business owner dashboard for the Venue Intelligence app.
+Urban Rose — Venue Intelligence dashboard entry point.
 
 RUN WITH:
     streamlit run app/dashboard.py
@@ -18,7 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st
 
-from app.components.date_range import render_date_range_selector
+from app.components.header import render_header
+from app.components.nav_bar import NAV_LABELS
 from app.styles.theme import inject_theme
 from app.tabs.log_event import render_log_event_tab
 from app.tabs.marketing import render_marketing_tab
@@ -35,30 +36,22 @@ logging.basicConfig(level=logging.INFO)
 _db_backend = "Postgres" if os.environ.get("DATABASE_URL") else "SQLite"
 logging.info(f"[venue-intelligence] Database backend: {_db_backend}")
 
-st.set_page_config(page_title="Venue Intelligence", page_icon="🌹", layout="wide")
+st.set_page_config(
+    page_title="Urban Rose — Venue Intelligence",
+    page_icon="🌹",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 inject_theme()
 
-st.title("Urban Rose")
-st.markdown(
-    "<p style='font-family:Cormorant Garamond,serif; font-size:1rem; "
-    "color:#8a6e78; letter-spacing:0.18em; text-transform:uppercase; "
-    "margin-top:-0.8rem; margin-bottom:0.4rem;'>Venue Intelligence</p>",
-    unsafe_allow_html=True,
-)
+# Header row renders brand identity + returns selected date window
+selected_days = render_header()
 
-selected_days = render_date_range_selector()
 raw_results = run_event_agent()
 results = filter_agent_results(raw_results, selected_days)
 
-tab_overview, tab_schedule, tab_log, tab_marketing, tab_settings = st.tabs(
-    [
-        "◈ Overview",
-        "📅 Schedule",
-        "✦ Log Event",
-        "✦ Marketing",
-        "⚙ Settings",
-    ]
-)
+# Bottom nav bar — CSS in theme.py repositions this tab list to fixed-bottom
+tab_overview, tab_schedule, tab_log, tab_marketing, tab_settings = st.tabs(NAV_LABELS)
 
 with tab_overview:
     render_overview_tab(results)
