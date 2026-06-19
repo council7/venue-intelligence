@@ -193,12 +193,11 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
 /* Hide legacy st.tabs if any remain */
 .stTabs { display: none !important; }
 
-/* ── KPI CARDS ────────────────────────────────────────────── */
-.kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 0.85rem;
-    margin: 0 0 1.4rem;
+/* KPI cards in column layout */
+[data-testid="column"] .kpi-card {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 118px;
 }
 
 .kpi-card {
@@ -208,6 +207,7 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     padding: 0.95rem 1rem 0.75rem;
     position: relative;
     overflow: hidden;
+    margin-bottom: 0.5rem;
 }
 
 .kpi-icon-circle {
@@ -249,6 +249,7 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
 }
 
 .kpi-delta {
+    display: block;
     font-family: 'Jost', sans-serif;
     font-size: 0.68rem;
     font-weight: 400;
@@ -442,7 +443,12 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     letter-spacing: 0.02em;
 }
 
-.chart-card .js-plotly-plot { margin-top: -0.2rem; }
+/* Native Streamlit bordered containers used for charts */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: rgba(201, 107, 126, 0.04) !important;
+    border-color: rgba(201, 107, 126, 0.18) !important;
+    border-radius: 12px !important;
+}
 
 /* ── INSIGHT HIGHLIGHT CARDS ──────────────────────────────── */
 .insight-card {

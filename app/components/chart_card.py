@@ -1,14 +1,13 @@
-"""Wrap Plotly charts in a styled card matching the mockup."""
+"""Chart section wrapper — title + bordered container (no split HTML divs)."""
 
 import streamlit as st
 
 
-def chart_card_open(title: str) -> None:
+def render_chart_section(title: str, render_chart) -> None:
+    """Render a chart with a styled title; uses native container border."""
     st.markdown(
-        f'<div class="chart-card"><div class="chart-card-title">{title}</div>',
+        f'<div class="chart-card-title">{title}</div>',
         unsafe_allow_html=True,
     )
-
-
-def chart_card_close() -> None:
-    st.markdown("</div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        render_chart()
