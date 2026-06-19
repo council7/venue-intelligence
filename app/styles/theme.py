@@ -26,10 +26,10 @@ footer                                     { visibility: hidden !important; }
 [data-testid="stStatusWidget"]            { display: none !important; }
 [data-testid="stToolbar"]                 { display: none !important; }
 
-/* Reduce top padding; bottom padding reserves space for nav bar */
+/* Content padding — nav is at top, no bottom bar reserve needed */
 .block-container {
     padding-top: 0.5rem !important;
-    padding-bottom: 92px !important;
+    padding-bottom: 1.5rem !important;
     max-width: 1200px !important;
 }
 
@@ -198,31 +198,29 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     white-space: nowrap;
 }
 
-/* ── BOTTOM NAV (session-state buttons) ─────────────────── */
-#vi-bottom-nav-anchor + div {
-    position: fixed !important;
-    bottom: 0 !important;
-    left: 0 !important;
-    right: 0 !important;
+/* ── TOP NAV (session-state buttons) ──────────────────────── */
+#vi-top-nav-anchor + div {
+    position: sticky !important;
+    top: 0 !important;
     z-index: 9999 !important;
     background: rgba(12, 9, 16, 0.97) !important;
     backdrop-filter: blur(20px) !important;
     -webkit-backdrop-filter: blur(20px) !important;
-    border-top: 1px solid rgba(201, 107, 126, 0.28) !important;
-    padding: 0.3rem 0.75rem calc(0.35rem + env(safe-area-inset-bottom, 0px)) !important;
-    margin: 0 !important;
+    border-bottom: 1px solid rgba(201, 107, 126, 0.28) !important;
+    padding: 0.35rem 0.75rem !important;
+    margin: 0 0 1.1rem !important;
     width: 100% !important;
     max-width: 100% !important;
 }
 
-#vi-bottom-nav-anchor + div [data-testid="stHorizontalBlock"] {
+#vi-top-nav-anchor + div [data-testid="stHorizontalBlock"] {
     gap: 0.15rem !important;
     align-items: center !important;
     max-width: 1200px !important;
     margin: 0 auto !important;
 }
 
-#vi-bottom-nav-anchor + div [data-testid="column"] button {
+#vi-top-nav-anchor + div [data-testid="column"] button {
     background: transparent !important;
     border: none !important;
     color: #6a5060 !important;
@@ -238,12 +236,12 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     min-height: 2.6rem !important;
 }
 
-#vi-bottom-nav-anchor + div [data-testid="column"] button:hover {
+#vi-top-nav-anchor + div [data-testid="column"] button:hover {
     color: #c96b7e !important;
     border: none !important;
 }
 
-#vi-bottom-nav-anchor + div [data-testid="column"]:nth-child(3) button {
+#vi-top-nav-anchor + div [data-testid="column"]:nth-child(3) button {
     background: linear-gradient(135deg, #7d3a54 0%, #c96b7e 100%) !important;
     color: #fce8ed !important;
     border-radius: 22px !important;
@@ -253,7 +251,7 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     min-height: 2.2rem !important;
 }
 
-#vi-bottom-nav-anchor + div [data-testid="column"]:nth-child(3) button:hover {
+#vi-top-nav-anchor + div [data-testid="column"]:nth-child(3) button:hover {
     color: #fff !important;
     opacity: 0.92 !important;
 }

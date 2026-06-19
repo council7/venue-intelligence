@@ -18,8 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st
 
-from app.components.bottom_nav import get_nav_page, render_bottom_nav
 from app.components.header import render_header
+from app.components.top_nav import get_nav_page, render_top_nav
 from app.styles.theme import inject_theme
 from app.tabs.log_event import render_log_event_tab
 from app.tabs.marketing import render_marketing_tab
@@ -45,10 +45,11 @@ st.set_page_config(
 inject_theme()
 
 selected_days = render_header()
+page = get_nav_page()
+render_top_nav(page)
+
 raw_results = run_event_agent()
 results = filter_agent_results(raw_results, selected_days)
-
-page = get_nav_page()
 
 if page == "overview":
     render_overview_tab(results)
@@ -60,5 +61,3 @@ elif page == "marketing":
     render_marketing_tab(results)
 elif page == "settings":
     render_settings_tab()
-
-render_bottom_nav(page)
