@@ -3,6 +3,7 @@
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.components.chart_card import chart_card_close, chart_card_open
 from app.utils.constants import DAY_ORDER, ROSE, TYPE_DISPLAY
 
 
@@ -87,16 +88,14 @@ def render_day_type_heatmap(day_type_matrix: dict) -> None:
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font={"family": "Jost, sans-serif", "color": ROSE["text"], "size": 12},
-        margin=dict(l=10, r=60, t=36, b=10),
-        height=max(220, 52 * len(event_types) + 80),
-        title={
-            "text": "Best Night by Format",
-            "font": {"size": 13, "color": ROSE["heading"], "family": "Cormorant Garamond, serif"},
-        },
+        margin=dict(l=8, r=52, t=8, b=8),
+        height=max(240, 52 * len(event_types) + 60),
     )
     fig.update_xaxes(showgrid=False, side="bottom")
     fig.update_yaxes(showgrid=False)
 
-    st.plotly_chart(fig, use_container_width=True)
+    chart_card_open("Best Night by Format")
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    chart_card_close()
     if any(low_conf[r][c] for r in range(len(low_conf)) for c in range(len(low_conf[r]))):
         st.caption("† directional only — fewer than 2 events in this cell.")

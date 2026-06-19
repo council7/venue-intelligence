@@ -107,7 +107,7 @@ def render_roi_card(roi: dict) -> None:
   {_ROSE_PETAL_SVG}
   <div class="roi-content">
     <div class="roi-headline">${roi['opportunity_value']:,}</div>
-    <div class="roi-label">identified revenue opportunity</div>
+    <div class="roi-label">potential additional revenue in the next 30 days</div>
     <hr class="roi-divider"/>
     <div class="roi-bullets">{bullets_html}</div>
   </div>

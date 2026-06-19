@@ -18,8 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st
 
+from app.components.bottom_nav import get_nav_page, render_bottom_nav
 from app.components.header import render_header
-from app.components.nav_bar import NAV_LABELS
 from app.styles.theme import inject_theme
 from app.tabs.log_event import render_log_event_tab
 from app.tabs.marketing import render_marketing_tab
@@ -44,26 +44,21 @@ st.set_page_config(
 )
 inject_theme()
 
-# Header row renders brand identity + returns selected date window
 selected_days = render_header()
-
 raw_results = run_event_agent()
 results = filter_agent_results(raw_results, selected_days)
 
-# Bottom nav bar — CSS in theme.py repositions this tab list to fixed-bottom
-tab_overview, tab_schedule, tab_log, tab_marketing, tab_settings = st.tabs(NAV_LABELS)
+page = get_nav_page()
 
-with tab_overview:
+if page == "overview":
     render_overview_tab(results)
-
-with tab_schedule:
+elif page == "schedule":
     render_schedule_tab(raw_results)
-
-with tab_log:
+elif page == "log":
     render_log_event_tab()
-
-with tab_marketing:
+elif page == "marketing":
     render_marketing_tab(results)
-
-with tab_settings:
+elif page == "settings":
     render_settings_tab()
+
+render_bottom_nav(page)

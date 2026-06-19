@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.components.chart_card import chart_card_close, chart_card_open
 from app.utils.constants import ROSE
 
 
@@ -47,11 +48,12 @@ def render_revenue_timeseries(metrics: pd.DataFrame, weeks: int = 12) -> None:
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font={"family": "Jost, sans-serif", "color": ROSE["text"], "size": 12},
-        margin=dict(l=10, r=10, t=30, b=10),
-        height=280,
-        title={"text": f"Revenue trend (last {weeks} weeks)", "font": {"size": 14, "color": ROSE["heading"]}},
+        margin=dict(l=8, r=8, t=8, b=8),
+        height=260,
         xaxis={"showgrid": False, "tickangle": -30},
         yaxis={"showgrid": True, "gridcolor": "rgba(201,107,126,0.12)", "tickprefix": "$", "tickformat": ",.0f"},
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    chart_card_open(f"Revenue Trend · Last {weeks} weeks")
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    chart_card_close()

@@ -33,13 +33,6 @@ def _enrich_summary(summary: dict, metrics: pd.DataFrame) -> dict:
     return enriched
 
 
-def _section_label(text: str) -> None:
-    st.markdown(
-        f'<div class="vi-section-label">{text}</div>',
-        unsafe_allow_html=True,
-    )
-
-
 def _event_bar_values(metrics: pd.DataFrame, event_name: str, n: int = 6) -> list[float]:
     """Return recent total_sales values for a given event name (for mini bars)."""
     if metrics.empty or "event_name" not in metrics.columns:
@@ -83,7 +76,6 @@ def render_overview_tab(results: dict) -> None:
         render_focus_list(recommendations, limit=3)
 
     # ── ROW 3 — Heatmap (50) + Revenue Trend (50) ─────────────
-    _section_label("Patterns &amp; Trends")
     chart_left, chart_right = st.columns(2)
     with chart_left:
         render_day_type_heatmap(results.get("day_type_matrix", {}))
@@ -91,8 +83,6 @@ def render_overview_tab(results: dict) -> None:
         render_revenue_timeseries(metrics)
 
     # ── ROW 4 — Insight highlight cards ───────────────────────
-    _section_label("Event Highlights")
-
     top_spend_row = metrics.loc[metrics["avg_spend_per_guest"].idxmax()]
 
     h1, h2, h3 = st.columns(3)
@@ -102,7 +92,7 @@ def render_overview_tab(results: dict) -> None:
         render_insight_card(
             "Best Performing Event",
             summary["best_event_name"],
-            f"${summary['best_event_sales']:,.0f} total revenue",
+            f"${summary['best_event_sales']:,.0f}",
             variant="positive",
             bar_values=best_bars,
         )
@@ -110,9 +100,9 @@ def render_overview_tab(results: dict) -> None:
     worst_bars = _event_bar_values(metrics, summary.get("weakest_event_name", ""))
     with h2:
         render_insight_card(
-            "Needs Attention",
+            "Worst Performing Event",
             summary["weakest_event_name"],
-            f"${summary['weakest_event_sales']:,.0f} — consider reformat or replace",
+            f"${summary['weakest_event_sales']:,.0f}",
             variant="attention",
             bar_values=worst_bars,
         )
@@ -122,7 +112,7 @@ def render_overview_tab(results: dict) -> None:
         render_insight_card(
             "Highest Spend / Guest",
             top_spend_row["event_name"],
-            f"${top_spend_row['avg_spend_per_guest']:.2f} per head",
+            f"${top_spend_row['avg_spend_per_guest']:.2f}",
             variant="premium",
             bar_values=spend_bars,
         )

@@ -36,6 +36,19 @@ _ICONS = [
 ]
 
 
+def _focus_title_body(rec: str) -> tuple[str, str]:
+    """Split a recommendation into a short title + supporting line."""
+    if "—" in rec:
+        title, body = rec.split("—", 1)
+        return title.strip().strip("'\""), body.strip()
+    if ". " in rec and len(rec) > 60:
+        title, body = rec.split(". ", 1)
+        return title.strip().strip("'\"") + ".", body.strip()
+    if len(rec) > 52:
+        return rec[:52].rsplit(" ", 1)[0] + "…", rec
+    return rec, ""
+
+
 def render_focus_list(recommendations: list[str], limit: int = 3) -> None:
     if not recommendations:
         return
@@ -44,11 +57,16 @@ def render_focus_list(recommendations: list[str], limit: int = 3) -> None:
     items_html = ""
     for i, rec in enumerate(items):
         icon = _ICONS[i] if i < len(_ICONS) else ""
+        title, body = _focus_title_body(rec)
+        body_html = f'<div class="focus-body">{body}</div>' if body else ""
         items_html += (
             f'<div class="focus-item">'
             f'<span class="focus-num">{i + 1}</span>'
             f'<span class="focus-icon">{icon}</span>'
-            f'<span>{rec}</span>'
+            f'<div class="focus-text">'
+            f'<div class="focus-title">{title}</div>'
+            f'{body_html}'
+            f'</div>'
             f'</div>'
         )
 

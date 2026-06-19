@@ -178,12 +178,18 @@ def _kpi_card_html(
 </div>"""
 
 
-def _delta_html(delta_str: str | None, warn: bool = False) -> str:
+def _delta_html(
+    delta_str: str | None,
+    warn: bool = False,
+    window_days: int = 30,
+) -> str:
     if delta_str is None:
         return ""
+    suffix = f" vs prior {window_days}d"
     if warn:
         cls = "kpi-delta kpi-delta-warn"
         prefix = "⚠ "
+        suffix = ""
     elif delta_str.startswith("+"):
         cls = "kpi-delta kpi-delta-pos"
         prefix = "▲ "
@@ -193,7 +199,7 @@ def _delta_html(delta_str: str | None, warn: bool = False) -> str:
     else:
         cls = "kpi-delta kpi-delta-muted"
         prefix = ""
-    return f'<div class="{cls}">{prefix}{delta_str}</div>'
+    return f'<div class="{cls}">{prefix}{delta_str}{suffix}</div>'
 
 
 # ── Public render function ─────────────────────────────────────────────────────
@@ -209,6 +215,8 @@ def render_kpi_row(
     if metrics is None or not isinstance(metrics, pd.DataFrame):
         metrics = pd.DataFrame()
 
+    window = trends.get("window_days", days or 30)
+
     rev_spark  = _weekly_values(metrics, "total_sales")
     att_spark  = _weekly_values(metrics, "total_attendance")
     spend_spark = _weekly_avg(metrics, "total_sales", "total_attendance")
@@ -222,7 +230,7 @@ def render_kpi_row(
         icon_name="revenue",
         label="Revenue",
         value=f"${rev_val:,.0f}",
-        delta_html=_delta_html(rev_delta),
+        delta_html=_delta_html(rev_delta, window_days=window),
         spark_html=_sparkline_svg(rev_spark, grad_id="rev_grad"),
         card_id="revenue",
     )
@@ -234,7 +242,7 @@ def render_kpi_row(
         icon_name="attendance",
         label="Attendance",
         value=f"{att_val:,}",
-        delta_html=_delta_html(att_delta),
+        delta_html=_delta_html(att_delta, window_days=window),
         spark_html=_sparkline_svg(att_spark, grad_id="att_grad"),
         card_id="attendance",
     )
@@ -246,7 +254,7 @@ def render_kpi_row(
         icon_name="spend",
         label="Avg Spend / Guest",
         value=f"${spend_val:.2f}",
-        delta_html=_delta_html(spend_delta),
+        delta_html=_delta_html(spend_delta, window_days=window),
         spark_html=_sparkline_svg(spend_spark, grad_id="spd_grad"),
         card_id="spend",
     )

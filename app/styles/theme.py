@@ -28,8 +28,20 @@ footer                                     { visibility: hidden !important; }
 /* Reduce top padding; bottom padding reserves space for nav bar */
 .block-container {
     padding-top: 0.5rem !important;
-    padding-bottom: 88px !important;
+    padding-bottom: 92px !important;
     max-width: 1200px !important;
+}
+
+/* Tighten vertical gaps between Streamlit blocks */
+[data-testid="stVerticalBlock"] > div[data-testid="stVerticalBlockBorderWrapper"] {
+    gap: 0.35rem !important;
+}
+
+/* KPI grid must span full width inside markdown */
+.stMarkdown .kpi-grid { width: 100%; }
+
+@media (max-width: 900px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; }
 }
 
 /* ── TYPOGRAPHY ───────────────────────────────────────────── */
@@ -60,13 +72,21 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
 hr { border-color: rgba(201, 107, 126, 0.18) !important; }
 
 /* ── HEADER ROW ───────────────────────────────────────────── */
-.vi-header {
+.vi-header-brand { padding: 0.6rem 0 0.2rem; }
+
+.vi-header-controls {
     display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    padding: 1.2rem 0 1rem;
-    border-bottom: 1px solid rgba(201,107,126,0.18);
-    margin-bottom: 1.2rem;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.55rem;
+    padding-top: 1.1rem;
+    margin-bottom: 0.35rem;
+}
+
+.vi-header-rule {
+    height: 1px;
+    background: rgba(201,107,126,0.18);
+    margin: 0 0 1.1rem;
 }
 
 .vi-brand-name {
@@ -110,8 +130,8 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     white-space: nowrap;
 }
 
-/* ── BOTTOM NAV BAR (repositioned st.tabs) ────────────────── */
-[data-baseweb="tab-list"] {
+/* ── BOTTOM NAV (session-state buttons) ─────────────────── */
+#vi-bottom-nav-anchor + div {
     position: fixed !important;
     bottom: 0 !important;
     left: 0 !important;
@@ -121,60 +141,57 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     backdrop-filter: blur(20px) !important;
     -webkit-backdrop-filter: blur(20px) !important;
     border-top: 1px solid rgba(201, 107, 126, 0.28) !important;
-    border-bottom: none !important;
-    justify-content: space-around !important;
+    padding: 0.3rem 0.75rem calc(0.35rem + env(safe-area-inset-bottom, 0px)) !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+}
+
+#vi-bottom-nav-anchor + div [data-testid="stHorizontalBlock"] {
+    gap: 0.15rem !important;
     align-items: center !important;
-    padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom, 0px)) !important;
-    min-height: 60px !important;
-    gap: 0 !important;
+    max-width: 1200px !important;
+    margin: 0 auto !important;
 }
 
-[data-baseweb="tab"] {
+#vi-bottom-nav-anchor + div [data-testid="column"] button {
+    background: transparent !important;
+    border: none !important;
+    color: #6a5060 !important;
     font-family: 'Jost', sans-serif !important;
-    font-size: 0.58rem !important;
+    font-size: 0.56rem !important;
     font-weight: 500 !important;
-    letter-spacing: 0.1em !important;
+    letter-spacing: 0.08em !important;
     text-transform: uppercase !important;
-    color: #4a3848 !important;
-    flex: 1 !important;
-    text-align: center !important;
-    padding: 0.35rem 0.1rem !important;
-    border-bottom: none !important;
-    border-top: 2px solid transparent !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    transition: color 0.18s, border-color 0.18s !important;
+    white-space: pre-line !important;
+    line-height: 1.3 !important;
+    padding: 0.35rem 0.15rem !important;
+    box-shadow: none !important;
+    min-height: 2.6rem !important;
 }
 
-[data-baseweb="tab"]:hover {
+#vi-bottom-nav-anchor + div [data-testid="column"] button:hover {
     color: #c96b7e !important;
-    background: transparent !important;
+    border: none !important;
 }
 
-[data-baseweb="tab"][aria-selected="true"] {
-    color: #c96b7e !important;
-    border-top: 2px solid #c96b7e !important;
-    border-bottom: none !important;
-    background: transparent !important;
-}
-
-/* Log Event — 3rd tab styled as center FAB */
-[data-baseweb="tab-list"] [data-baseweb="tab"]:nth-child(3) {
-    color: #fce8ed !important;
+#vi-bottom-nav-anchor + div [data-testid="column"]:nth-child(3) button {
     background: linear-gradient(135deg, #7d3a54 0%, #c96b7e 100%) !important;
-    border-radius: 24px !important;
-    padding: 0.45rem 1rem !important;
-    margin: 0 0.4rem !important;
-    border-top: none !important;
-    box-shadow: 0 4px 18px rgba(201, 107, 126, 0.45) !important;
-    min-width: 78px !important;
-    flex: 0 0 auto !important;
+    color: #fce8ed !important;
+    border-radius: 22px !important;
+    font-size: 0.62rem !important;
+    padding: 0.48rem 0.6rem !important;
+    box-shadow: 0 4px 16px rgba(201, 107, 126, 0.42) !important;
+    min-height: 2.2rem !important;
 }
 
-[data-baseweb="tab-list"] [data-baseweb="tab"]:nth-child(3)[aria-selected="true"] {
+#vi-bottom-nav-anchor + div [data-testid="column"]:nth-child(3) button:hover {
     color: #fff !important;
-    border-top: none !important;
+    opacity: 0.92 !important;
 }
+
+/* Hide legacy st.tabs if any remain */
+.stTabs { display: none !important; }
 
 /* ── KPI CARDS ────────────────────────────────────────────── */
 .kpi-grid {
@@ -388,6 +405,44 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     flex-shrink: 0;
     margin-top: 0.1rem;
 }
+
+.focus-text { flex: 1; }
+
+.focus-title {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: #ede0e5;
+    line-height: 1.35;
+    margin-bottom: 0.15rem;
+}
+
+.focus-body {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.74rem;
+    color: #8a6e78;
+    line-height: 1.4;
+}
+
+/* ── CHART CARDS ──────────────────────────────────────────── */
+.chart-card {
+    background: rgba(201, 107, 126, 0.04);
+    border: 1px solid rgba(201, 107, 126, 0.18);
+    border-radius: 12px;
+    padding: 0.85rem 0.9rem 0.4rem;
+    margin-bottom: 0.5rem;
+    min-height: 300px;
+}
+
+.chart-card-title {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-size: 1.05rem;
+    color: #e8c0ca;
+    margin-bottom: 0.35rem;
+    letter-spacing: 0.02em;
+}
+
+.chart-card .js-plotly-plot { margin-top: -0.2rem; }
 
 /* ── INSIGHT HIGHLIGHT CARDS ──────────────────────────────── */
 .insight-card {
