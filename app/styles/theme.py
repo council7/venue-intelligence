@@ -256,8 +256,56 @@ hr { border-color: rgba(201, 107, 126, 0.18) !important; }
     opacity: 0.92 !important;
 }
 
-/* Hide legacy st.tabs if any remain */
-.stTabs { display: none !important; }
+#vi-top-nav-anchor + div [data-testid="column"] .vi-nav-slot[data-active="true"][data-fab="false"]
+    ~ div[data-testid="stVerticalBlock"] .stButton > button {
+    color: #f0c4cc !important;
+}
+
+#vi-top-nav-anchor + div [data-testid="column"] .vi-nav-slot[data-active="true"][data-fab="true"]
+    ~ div[data-testid="stVerticalBlock"] .stButton > button {
+    box-shadow: 0 4px 16px rgba(201, 107, 126, 0.42),
+                0 0 0 2px rgba(240, 196, 204, 0.35) !important;
+}
+
+.vi-nav-active-indicator {
+    width: 1.25rem;
+    height: 2px;
+    border-radius: 1px;
+    background: #c96b7e;
+    margin: 0.12rem auto 0;
+}
+
+/* Settings sub-tabs (Toast / Daily Report / Customer Flow) */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 0.35rem !important;
+    border-bottom: 1px solid rgba(201, 107, 126, 0.18) !important;
+    background: transparent !important;
+}
+
+.stTabs [data-baseweb="tab"] {
+    background: transparent !important;
+    color: #6a5060 !important;
+    font-family: 'Jost', sans-serif !important;
+    font-size: 0.68rem !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.1em !important;
+    text-transform: uppercase !important;
+    padding: 0.45rem 0.75rem !important;
+    border-bottom: 2px solid transparent !important;
+}
+
+.stTabs [data-baseweb="tab"]:hover {
+    color: #c96b7e !important;
+}
+
+.stTabs [aria-selected="true"] {
+    color: #f0c4cc !important;
+    border-bottom-color: #c96b7e !important;
+}
+
+.stTabs [data-baseweb="tab-panel"] {
+    padding-top: 1rem !important;
+}
 
 /* KPI cards in column layout */
 [data-testid="column"] .kpi-card {
