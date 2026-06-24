@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import streamlit as st
 
+from app.utils.safe import h
+
 
 # ── SVG helpers ───────────────────────────────────────────────────────────────
 
@@ -110,11 +112,11 @@ def render_insight_card(
 <div class="insight-card {variant_class}">
   <div class="insight-card-header">
     <div class="insight-card-icon-circle">{icon_html}</div>
-    <div class="insight-card-label">{label}</div>
+    <div class="insight-card-label">{h(label)}</div>
   </div>
-  <div class="insight-card-title">{title}</div>
+  <div class="insight-card-title">{h(title)}</div>
   <div class="insight-card-body">
-    <div class="insight-card-value">{value}</div>
+    <div class="insight-card-value">{h(value)}</div>
     <div class="insight-card-minibar">{bar_html}</div>
   </div>
 </div>

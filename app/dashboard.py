@@ -8,7 +8,6 @@ RUN WITH:
 """
 
 import logging
-import os
 import sys
 from pathlib import Path
 
@@ -26,14 +25,13 @@ from app.tabs.marketing import render_marketing_tab
 from app.tabs.overview import render_overview_tab
 from app.tabs.schedule import render_schedule_tab
 from app.tabs.settings import render_settings_tab
+from app.utils.auth import require_login
 from app.utils.caching import run_event_agent
+from app.utils.config import get_secret
 from app.utils.date_filter import filter_agent_results
-from app.utils.secrets import load_secrets_to_env
-
-load_secrets_to_env()
 
 logging.basicConfig(level=logging.INFO)
-_db_backend = "Postgres" if os.environ.get("DATABASE_URL") else "SQLite"
+_db_backend = "Postgres" if get_secret("DATABASE_URL") else "SQLite"
 logging.info(f"[venue-intelligence] Database backend: {_db_backend}")
 
 st.set_page_config(
@@ -43,6 +41,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 inject_theme()
+require_login()
 
 selected_days = render_header()
 page = get_nav_page()

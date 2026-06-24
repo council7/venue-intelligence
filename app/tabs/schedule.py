@@ -1,19 +1,20 @@
 """Booking Optimizer / Schedule tab."""
 
-import os
 from datetime import date as _date, timedelta as _td
 
 import streamlit as st
 
 from agents.booking_optimizer_agent import BookingOptimizerAgent
+from app.utils.config import get_secret
 from app.utils.constants import TYPE_DISPLAY
+from app.utils.safe import h
 
 
 def render_schedule_tab(full_results: dict) -> None:
     st.subheader("Booking Schedule")
     st.caption("3-week AI-recommended event calendar. Each week is generated once and retained until it passes.")
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    if not get_secret("ANTHROPIC_API_KEY"):
         st.warning(
             "ANTHROPIC_API_KEY is required to generate schedules. "
             "Add it to .streamlit/secrets.toml."
@@ -68,8 +69,8 @@ def render_schedule_tab(full_results: dict) -> None:
             rev = float(row.get("bar_sales", 0)) + float(row.get("food_sales", 0))
             prev_rows += f"""
 <div class="opt-prev-row">
-  <span class="opt-event-date">{row['date']}</span>
-  <span class="opt-event-name">{row['event_name']}</span>
+  <span class="opt-event-date">{h(row['date'])}</span>
+  <span class="opt-event-name">{h(row['event_name'])}</span>
   <span class="opt-event-rev">${rev:,.0f}</span>
   <span class="opt-event-factor">peak {int(row.get('peak_occupancy', 0))} guests</span>
 </div>"""
@@ -108,10 +109,10 @@ def render_schedule_tab(full_results: dict) -> None:
 
             event_rows += f"""
 <div class="opt-event-row">
-  <span class="opt-event-date">{ev['date']} {ev.get('day_of_week','')[:3]}</span>
-  <span class="opt-event-name">{dname}</span>
+  <span class="opt-event-date">{h(ev['date'])} {h(ev.get('day_of_week','')[:3])}</span>
+  <span class="opt-event-name">{h(dname)}</span>
   <span class="opt-event-rev">${ev['projected_revenue']:,}</span>
-  <span class="opt-event-factor">{factor}</span>
+  <span class="opt-event-factor">{h(factor)}</span>
   {actual_html}
 </div>"""
 
@@ -144,11 +145,11 @@ def render_schedule_tab(full_results: dict) -> None:
             st.markdown(
                 f"<div style='font-family:Jost,sans-serif;font-size:0.85rem;"
                 f"color:#e0ccd2;padding:0.3rem 0;border-bottom:1px solid rgba(201,107,126,0.08);'>"
-                f"<b>{a['date']}</b> &nbsp;·&nbsp; "
+                f"<b>{h(a['date'])}</b> &nbsp;·&nbsp; "
                 f"predicted ${a['predicted_revenue']:,} &nbsp;→&nbsp; "
                 f"actual <span style='color:{color};'>${a['actual_revenue']:,.0f} "
                 f"({sign}{dpct:.1f}%)</span> &nbsp;·&nbsp; "
-                f"{a['actual_attendance']} guests"
+                f"{h(a['actual_attendance'])} guests"
                 f"</div>",
                 unsafe_allow_html=True,
             )

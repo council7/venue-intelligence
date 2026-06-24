@@ -1,13 +1,12 @@
 """Settings tab — Toast, Daily Report, Customer Flow."""
 
-import os
-
 import pandas as pd
 import streamlit as st
 
 from agents.customer_flow_agent import CustomerFlowAgent
 from agents.daily_report_agent import DailyReportAgent
 from app.utils.caching import clear_agent_cache
+from app.utils.config import get_secret
 from database.db import load_daily_reports, load_latest_daily_report, load_toast_sync_status
 from integrations.toast_status import (
     default_sync_date,
@@ -228,6 +227,6 @@ def render_settings_tab() -> None:
         _render_customer_flow_section()
 
     st.divider()
-    backend = "Postgres" if os.environ.get("DATABASE_URL") else "SQLite"
-    source = "Google Sheets" if os.environ.get("SPREADSHEET_ID") else "local database"
+    backend = "Postgres" if get_secret("DATABASE_URL") else "SQLite"
+    source = "Google Sheets" if get_secret("SPREADSHEET_ID") else "local database"
     st.caption(f"Database: {backend} · Data source: {source}")

@@ -6,18 +6,18 @@ Helpers for the Connect Toast dashboard tab.
 
 from __future__ import annotations
 
-import os
 from datetime import date, timedelta
 
+from app.utils.config import get_secret
 from integrations.toast_client import ToastAPIError, ToastClient, ToastConfigError
 from integrations.toast_sync import run_sync
 
 
 def toast_credential_flags() -> dict[str, bool]:
     return {
-        "TOAST_CLIENT_ID": bool(os.environ.get("TOAST_CLIENT_ID", "").strip()),
-        "TOAST_CLIENT_SECRET": bool(os.environ.get("TOAST_CLIENT_SECRET", "").strip()),
-        "TOAST_RESTAURANT_GUID": bool(os.environ.get("TOAST_RESTAURANT_GUID", "").strip()),
+        "TOAST_CLIENT_ID": bool((get_secret("TOAST_CLIENT_ID") or "").strip()),
+        "TOAST_CLIENT_SECRET": bool((get_secret("TOAST_CLIENT_SECRET") or "").strip()),
+        "TOAST_RESTAURANT_GUID": bool((get_secret("TOAST_RESTAURANT_GUID") or "").strip()),
     }
 
 

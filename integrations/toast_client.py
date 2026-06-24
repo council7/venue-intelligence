@@ -16,13 +16,14 @@ Docs: https://doc.toasttab.com/doc/devguide/authentication.html
 from __future__ import annotations
 
 import json
-import os
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+
+from app.utils.config import get_secret
 
 DEFAULT_API_HOST = "https://ws-api.toasttab.com"
 MAPPING_PATH = Path(__file__).resolve().parent / "toast_category_mapping.json"
@@ -49,7 +50,9 @@ class ToastAPIError(RuntimeError):
 
 
 def _require_env(name: str) -> str:
-    value = os.environ.get(name, "").strip()
+    from app.utils.config import get_secret
+
+    value = (get_secret(name) or "").strip()
     if not value:
         raise ToastConfigError(f"{name} is not set")
     return value
@@ -113,7 +116,7 @@ class ToastClient:
         self.client_id = client_id or _require_env("TOAST_CLIENT_ID")
         self.client_secret = client_secret or _require_env("TOAST_CLIENT_SECRET")
         self.restaurant_guid = restaurant_guid or _require_env("TOAST_RESTAURANT_GUID")
-        self.api_host = (api_host or os.environ.get("TOAST_API_HOST") or DEFAULT_API_HOST).rstrip("/")
+        self.api_host = (api_host or get_secret("TOAST_API_HOST") or DEFAULT_API_HOST).rstrip("/")
         self.category_mapping = category_mapping or load_category_mapping()
         self._token: str | None = None
         self._token_expires_at: float = 0.0

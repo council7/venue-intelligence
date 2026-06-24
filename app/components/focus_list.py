@@ -6,6 +6,8 @@ Numbered focus list for top 3 weekly recommendations with per-item SVG icons.
 
 import streamlit as st
 
+from app.utils.safe import h
+
 
 _ICONS = [
     # 1 — calendar
@@ -58,14 +60,14 @@ def render_focus_list(recommendations: list[str], limit: int = 3) -> None:
     for i, rec in enumerate(items):
         icon = _ICONS[i] if i < len(_ICONS) else ""
         title, body = _focus_title_body(rec)
-        body_html = f'<div class="focus-body">{body}</div>' if body else ""
+        body_part = f'<div class="focus-body">{h(body)}</div>' if body else ""
         items_html += (
             f'<div class="focus-item">'
             f'<span class="focus-num">{i + 1}</span>'
             f'<span class="focus-icon">{icon}</span>'
             f'<div class="focus-text">'
-            f'<div class="focus-title">{title}</div>'
-            f'{body_html}'
+            f'<div class="focus-title">{h(title)}</div>'
+            f'{body_part}'
             f'</div>'
             f'</div>'
         )

@@ -15,12 +15,16 @@ PUBLIC API (what the agents call):
   insert_event()  → None  (called by the dashboard form)
 """
 
-import os
+import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+
+from app.utils.config import get_secret
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -35,12 +39,16 @@ REPORTS_DIR = PROJECT_ROOT / "reports"
 # ---------------------------------------------------------------------------
 
 def _use_postgres() -> bool:
-    return bool(os.environ.get("DATABASE_URL"))
+    return bool(get_secret("DATABASE_URL"))
 
 
 def _pg_conn():
     import psycopg2
-    return psycopg2.connect(os.environ["DATABASE_URL"])
+
+    url = get_secret("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not configured")
+    return psycopg2.connect(url)
 
 
 # ---------------------------------------------------------------------------
@@ -244,18 +252,28 @@ def _seed_sqlite(conn: sqlite3.Connection) -> None:
 # Postgres init + seed
 # ---------------------------------------------------------------------------
 
-def _init_pg() -> None:
-    conn = _pg_conn()
+def _ensure_pg_schema(conn) -> None:
+    """Create tables when the connection role allows DDL (owner/dev role)."""
     try:
         with conn.cursor() as cur:
             cur.execute(_CREATE_PG)
             cur.execute(_CREATE_OPTIMIZER_PG)
             cur.execute(_CREATE_DAILY_REPORTS_PG)
             cur.execute(_CREATE_HEADCOUNT_PG)
-            cur.execute("SELECT COUNT(*) FROM events")
-            count = cur.fetchone()[0]
         _ensure_toast_columns_pg(conn)
         conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        logger.debug("Skipping Postgres DDL (restricted role or schema exists): %s", exc)
+
+
+def _init_pg() -> None:
+    conn = _pg_conn()
+    try:
+        _ensure_pg_schema(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM events")
+            count = cur.fetchone()[0]
         if count == 0:
             _seed_pg(conn)
     finally:
@@ -590,12 +608,19 @@ def load_optimizer_weeks(week_starts: list[str]) -> dict[str, dict]:
 
 
 def load_events_in_range(start_date: str, end_date: str) -> pd.DataFrame:
-    return _query(
-        f"SELECT event_id, date, event_name, event_type, day_of_week, "
-        f"attendance, peak_occupancy, bar_sales, food_sales "
-        f"FROM events WHERE date >= '{start_date}' AND date <= '{end_date}' "
-        f"ORDER BY date"
-    )
+    if _use_postgres():
+        sql = (
+            "SELECT event_id, date, event_name, event_type, day_of_week, "
+            "attendance, peak_occupancy, bar_sales, food_sales "
+            "FROM events WHERE date >= %s AND date <= %s ORDER BY date"
+        )
+    else:
+        sql = (
+            "SELECT event_id, date, event_name, event_type, day_of_week, "
+            "attendance, peak_occupancy, bar_sales, food_sales "
+            "FROM events WHERE date >= ? AND date <= ? ORDER BY date"
+        )
+    return _query(sql, params=(start_date, end_date))
 
 
 # ---------------------------------------------------------------------------

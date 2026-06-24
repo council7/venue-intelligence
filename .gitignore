@@ -16,3 +16,6 @@ __pycache__/
 
 # Local dev SQLite database (auto-created and seeded on first run)
 data/venue.db
+
+# Generated agent reports — may contain business metrics
+reports/*.md

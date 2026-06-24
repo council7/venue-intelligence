@@ -18,7 +18,6 @@ SCHEDULED:
 """
 
 import json
-import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -30,6 +29,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.utils.config import get_secret
 from database.db import load_events, load_sales, load_headcount, load_day_transactions, save_daily_report
 
 
@@ -37,7 +37,13 @@ class DailyReportAgent:
 
     def __init__(self, report_date: date | None = None):
         self.report_date = report_date or date.today() - timedelta(days=1)
-        self.client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+        api_key = get_secret("ANTHROPIC_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                "ANTHROPIC_API_KEY is not set. Add it to environment variables "
+                "or Streamlit secrets as anthropic_api_key."
+            )
+        self.client = anthropic.Anthropic(api_key=api_key)
 
     # ------------------------------------------------------------------ #
     # Step 1: Gather yesterday's data

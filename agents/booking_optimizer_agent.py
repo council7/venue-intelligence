@@ -36,7 +36,6 @@ Each event in schedule:
 """
 
 import json
-import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -48,6 +47,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.utils.config import get_secret
 from database.db import (
     load_events_in_range,
     load_optimizer_weeks,
@@ -81,7 +81,7 @@ def _upcoming_mondays(n: int = 3, from_date: date | None = None) -> list[date]:
 class BookingOptimizerAgent:
 
     def __init__(self) -> None:
-        self._api_key = os.environ.get("ANTHROPIC_API_KEY")
+        self._api_key = get_secret("ANTHROPIC_API_KEY")
 
     # ------------------------------------------------------------------ #
     # Public entry point

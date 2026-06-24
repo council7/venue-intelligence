@@ -20,7 +20,7 @@ REQUIRES:
     as anthropic_api_key).
 """
 
-import os
+from app.utils.config import get_secret
 
 import anthropic
 
@@ -29,7 +29,7 @@ class MarketingAgent:
     """Generates Instagram/social promotion copy using Claude."""
 
     def __init__(self) -> None:
-        self._api_key = os.environ.get("ANTHROPIC_API_KEY")
+        self._api_key = get_secret("ANTHROPIC_API_KEY")
 
     def _build_prompt(self, event_summary: dict, recommendations: list[str]) -> str:
         rec_text = "\n".join(f"- {r}" for r in recommendations)

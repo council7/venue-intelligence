@@ -2,10 +2,9 @@
 Top header row: brand identity (left) + date range dropdown & DB badge (right).
 """
 
-import os
-
 import streamlit as st
 
+from app.utils.config import get_secret
 from app.utils.constants import DATE_RANGE_OPTIONS
 
 
@@ -13,7 +12,7 @@ def render_header() -> int | None:
     if "date_range_label" not in st.session_state:
         st.session_state["date_range_label"] = "30d"
 
-    db_label = "Postgres" if os.environ.get("DATABASE_URL") else "local database"
+    db_label = "Postgres" if get_secret("DATABASE_URL") else "local database"
     options = list(DATE_RANGE_OPTIONS.keys())
     current = st.session_state["date_range_label"]
 

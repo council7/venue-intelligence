@@ -21,13 +21,13 @@ easy to read, test, and later replace with live data.
 """
 
 import json
-import os
 from datetime import date, timedelta
 
 import anthropic
 import pandas as pd
 
 from database.db import load_events, load_sales, load_traffic
+from app.utils.config import get_secret
 from reports.report_generator import save_markdown_report
 
 # Below this many observations a (type, day) cell is shown but flagged as
@@ -505,7 +505,7 @@ Return a JSON array of exactly 5 strings. No keys, no explanation — only the a
         trends: dict | None = None,
         day_type_matrix: dict | None = None,
     ) -> list[str]:
-        api_key = os.environ.get("ANTHROPIC_API_KEY")
+        api_key = get_secret("ANTHROPIC_API_KEY")
         if not api_key:
             return self._rule_based_recommendations(summary, day_type_matrix)
 

@@ -46,6 +46,8 @@ def render_log_event_tab() -> None:
         errors = []
         if not event_name.strip():
             errors.append("Event name is required.")
+        elif len(event_name.strip()) > 200:
+            errors.append("Event name must be 200 characters or fewer.")
         if attendance == 0:
             errors.append("Attendance must be greater than 0.")
         if bar_sales == 0 and food_sales == 0:
