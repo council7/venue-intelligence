@@ -26,6 +26,7 @@ from app.tabs.marketing import render_marketing_tab
 from app.tabs.overview import render_overview_tab
 from app.tabs.schedule import render_schedule_tab
 from app.tabs.settings import render_settings_tab
+from app.utils.auth import require_login
 from app.utils.caching import run_event_agent
 from app.utils.date_filter import filter_agent_results
 from app.utils.secrets import load_secrets_to_env
@@ -43,6 +44,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 inject_theme()
+require_login()
 
 selected_days = render_header()
 page = get_nav_page()
