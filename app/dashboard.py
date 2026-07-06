@@ -7,6 +7,7 @@ RUN WITH:
     streamlit run app/dashboard.py
 """
 
+import hmac
 import json
 import os
 import sys
@@ -65,6 +66,31 @@ import logging
 logging.basicConfig(level=logging.INFO)
 _db_backend = "Postgres" if os.environ.get("DATABASE_URL") else "SQLite"
 logging.info(f"[venue-intelligence] Database backend: {_db_backend}")
+
+
+def _require_login() -> None:
+    """Shared-password gate when app_password is set in Streamlit secrets."""
+    try:
+        if "app_password" not in st.secrets:
+            return
+        expected = str(st.secrets["app_password"])
+    except Exception:
+        return
+
+    if st.session_state.get("authenticated"):
+        return
+
+    st.title("Venue Intelligence")
+    st.caption("Enter the venue password to continue.")
+    password = st.text_input("Password", type="password", key="login_password")
+    if st.button("Sign in", type="primary"):
+        if hmac.compare_digest(password, expected):
+            st.session_state["authenticated"] = True
+            st.rerun()
+        else:
+            st.error("Incorrect password.")
+    st.stop()
+
 
 # ---------------------------------------------------------------------------
 # Page config
@@ -577,6 +603,8 @@ small, .stCaption, [data-testid="stCaptionContainer"] p {
 }
 </style>
 """, unsafe_allow_html=True)
+
+_require_login()
 
 st.title("Urban Rose")
 st.markdown(
