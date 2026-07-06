@@ -1,9 +1,9 @@
 name: Daily Business Report
 
 on:
-  schedule:
-    # Runs at 8:00 AM UTC every day (adjust timezone offset as needed)
-    - cron: "0 8 * * *"
+  # Paused — re-enable when daily reports should run again.
+  # schedule:
+  #   - cron: "0 8 * * *"
   workflow_dispatch: # allows manual trigger from GitHub Actions UI
 
 jobs:
