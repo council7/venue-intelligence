@@ -159,3 +159,13 @@ Code and Cursor), which is visible in the commit history. `CLAUDE.md`,
 `.mcp.json` and `skills-lock.json` are configuration files for those tools.
 
 Christian-Mical Council
+
+---
+
+## License
+
+Copyright (c) 2026 Christian-Mical Council. All rights reserved.
+
+This code is published for viewing and evaluation only. It is not open source.
+You may not copy, modify, distribute or use it, in whole or in part, without
+written permission. See `LICENSE`.
