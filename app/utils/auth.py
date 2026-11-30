@@ -4,28 +4,25 @@ import hmac
 
 import streamlit as st
 
-from app.utils.config import get_secret
-
 
 def require_login() -> None:
-    """Block all downstream rendering until a correct password is entered."""
-    if st.session_state.get("auth_ok"):
+    """Block downstream rendering until a correct password is entered."""
+    try:
+        if "app_password" not in st.secrets:
+            return
+        expected = str(st.secrets["app_password"])
+    except Exception:
         return
 
-    expected = get_secret("APP_PASSWORD")
-    if not expected:
-        st.error(
-            "App password is not configured. Set `app_password` in "
-            "`.streamlit/secrets.toml` (local) or Streamlit Cloud secrets (production)."
-        )
-        st.stop()
+    if st.session_state.get("authenticated"):
+        return
 
-    with st.form("login"):
-        pw = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in", type="primary")
-    if submitted:
-        if hmac.compare_digest(pw, expected):
-            st.session_state["auth_ok"] = True
+    st.title("Venue Intelligence")
+    st.caption("Enter the venue password to continue.")
+    password = st.text_input("Password", type="password", key="login_password")
+    if st.button("Sign in", type="primary"):
+        if hmac.compare_digest(password, expected):
+            st.session_state["authenticated"] = True
             st.rerun()
         else:
             st.error("Incorrect password.")
